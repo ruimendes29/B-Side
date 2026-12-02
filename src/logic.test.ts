@@ -154,6 +154,29 @@ describe('scoring', () => {
   });
 });
 
+describe('varied draw', () => {
+  it('never repeats the last category and brings back the ones not seen for a while', () => {
+    const chorus = { shown: 'a b', hidden: ['c', 'd'] };
+    const ctx = { artistNames: [], decades: [] };
+    const t = track({ chorus });
+    let seed = 7;
+    const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (const side of [SIDES.beginner, SIDES.expert]) {
+      const recent: string[] = [];
+      const longest = new Map<string, number>();
+      for (let i = 0; i < 300; i++) {
+        const c = side.draw(ctx, t, rng, recent)!;
+        expect(c.key).not.toBe(recent[0]);
+        const since = recent.indexOf(c.key);
+        longest.set(c.key, Math.max(longest.get(c.key) ?? 0, since < 0 ? i : since));
+        recent.unshift(c.key);
+      }
+      expect(longest.size).toBe(side.categories(ctx).filter((c) => c.isAvailable(t, ctx)).length);
+      for (const gap of longest.values()) expect(gap).toBeLessThan(16); // nenhuma fica 16+ rondas sem sair
+    }
+  });
+});
+
 describe('chorus', () => {
   it('never asks a line that is heard in the clip', () => {
     const text = 'first verse goes here\nla la sing it loud now\nsecond verse goes slowly\nla la sing it loud now';

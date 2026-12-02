@@ -59,6 +59,8 @@ export interface Track {
   facts?: ArtistFacts;
   /** Refrão do LRCLIB, para a categoria da letra (null sem refrão claro). */
   chorus?: Chorus | null;
+  /** Acaba quando se sabe se há verso para a letra (o Whisper corre em segundo plano). */
+  lyricCheck?: Promise<void>;
 }
 
 export interface HistoryEntry {

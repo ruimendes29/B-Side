@@ -15,6 +15,9 @@ const BLUE = 'blue';
 const ORANGE = 'orange';
 const PURPLE = 'purple';
 
+/** Rondas sem sair a partir das quais o peso de uma categoria deixa de crescer. */
+const MAX_WAIT = 6;
+
 // Instâncias fixas: o sorteio procura a categoria sorteada na lista do lado (indexOf).
 const chorus = new ChorusCategory(PURPLE);
 const exact = new ExactYearCategory(YELLOW);
@@ -33,11 +36,23 @@ export class CategorySide {
   /**
    * Sorteia uma categoria pelo peso de cada uma (a letra sai mais vezes).
    * Com a música, só entre as que ela permite. Devolve null se nenhuma servir.
+   * `recent`: chaves das últimas categorias (a mais recente primeiro). Para o jogo variar, a última não se repete
+   * (se houver outra) e cada uma pesa mais quanto mais rondas passaram desde que saiu (até MAX_WAIT).
    */
-  draw(ctx: CategoryContext, track: Track | null = null, rng: () => number = Math.random): Category | null {
-    const options = this.categories(ctx).filter((c) => !track || c.isAvailable(track, ctx));
-    let x = rng() * options.reduce((sum, c) => sum + c.weight, 0);
-    return options.find((c) => (x -= c.weight) < 0) ?? options.at(-1) ?? null;
+  draw(ctx: CategoryContext, track: Track | null = null, rng: () => number = Math.random, recent: string[] = []): Category | null {
+    const all = this.categories(ctx).filter((c) => !track || c.isAvailable(track, ctx));
+    const options = all.length > 1 && recent.length ? all.filter((c) => c.key !== recent[0]) : all;
+    const weight = (c: Category) => {
+      const since = recent.indexOf(c.key);
+      return c.weight * Math.min(since < 0 ? MAX_WAIT : since, MAX_WAIT);
+    };
+    const total = options.reduce((sum, c) => sum + weight(c), 0);
+    if (!recent.length || !total) {
+      let x = rng() * options.reduce((sum, c) => sum + c.weight, 0);
+      return options.find((c) => (x -= c.weight) < 0) ?? options.at(-1) ?? null;
+    }
+    let x = rng() * total;
+    return options.find((c) => (x -= weight(c)) < 0) ?? options.at(-1) ?? null;
   }
 }
 

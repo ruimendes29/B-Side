@@ -32,12 +32,12 @@ export class TrackPicker {
    */
   private findLyric(track: Track) {
     track.chorus = null;
-    void (async () => {
+    track.lyricCheck = (async () => {
       const lines = await lyrics.lines(track.artists[0], cleanTitle(track.title) || track.title);
       if (!lines?.length) return;
       const heard = await whisper.heardWords(track.preview, track.lang ?? languages.detect(track.title) ?? undefined);
       if (heard) track.chorus = unheardLine(lines, heard);
-    })();
+    })().catch(() => {});
   }
 
   /**

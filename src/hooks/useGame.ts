@@ -20,6 +20,9 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Só estas definições mudam a escolha das músicas; mudar as outras não descarta a próxima. */
 const pickKey = (s: Settings) => JSON.stringify([s.mode, s.decades, s.languages, s.dzPlaylist, s.artists, s.noRepeat, s.blockedArtists, s.fame]);
 
+/** Quanto se espera, no máximo, pela verificação da letra antes de sortear a categoria. */
+const LYRIC_WAIT_MS = 6000;
+
 export function useGame(settings: Settings, setStatus: SetStatus) {
   const [phase, setPhaseState] = useState<Phase>('idle');
   const [track, setTrack] = useState<Track | null>(null);
@@ -43,6 +46,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     revealed: false,
     category: null as Category | null,
     question: null as Question | null,
+    recentCats: [] as string[], // categorias das últimas rondas, a mais recente primeiro (sorteio variado)
     playId: 0,
     spinId: 0,
     stopTimer: 0,
@@ -188,9 +192,12 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
         t = await pick().catch((e) => { if (e instanceof StaleError) return null; throw e; });
       }
       if (!t) throw new Error('As definições mudaram muitas vezes seguidas. Tenta outra vez.');
-      // A categoria sorteia-se depois da música, só entre as que ela permite (ex.: a letra precisa de refrão).
+      // A letra ainda a ser verificada (Whisper): espera um pouco por ela, senão nunca podia sair num aparelho lento.
+      if (t.lyricCheck) await Promise.race([t.lyricCheck, sleep(LYRIC_WAIT_MS)]);
+      // A categoria sorteia-se depois da música, só entre as que ela permite (ex.: a letra precisa de verso).
       if (side) {
-        const c = side.draw(ctx(), t);
+        const c = side.draw(ctx(), t, Math.random, r.recentCats);
+        if (c) r.recentCats = [c.key, ...r.recentCats].slice(0, 20);
         if (c) spin = spinCategory(c, side.categories(ctx()), c.question(t, ctx()));
       }
       if (spin && !(await spin)) return; // outra ronda começou entretanto
