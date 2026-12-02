@@ -7,7 +7,7 @@ import { chorusFromLyrics, lyricLines, unheardLine } from './services/LyricsServ
 import { cleanDecoys, decoyPrompt } from './services/TitleDecoyService';
 import { ARTIST_SIDES, SIDES } from './categories/sides';
 import {
-  AgeCategory, BeforeAfterCategory, BeforeYearCategory, HalfDecadeCategory, PopularityCategory, YearWindowCategory, pivotYear,
+  AgeCategory, BeforeAfterCategory, BeforeYearCategory, ExactYearCategory, HalfDecadeCategory, PopularityCategory, YearWindowCategory, pivotYear,
 } from './categories/Category';
 
 const track = (over: Partial<Track> = {}): Track => ({
@@ -95,16 +95,26 @@ describe('categories', () => {
     expect(before.answer(track({ year: 1992 }), ctx)).toBe('Não, 1990 ou depois');
     expect(before.question(track(), ctx).options).toEqual(['Sim, antes de 1990', 'Não, 1990 ou depois']);
   });
-  it('answers fixed-choice questions with one of the options (taps, no whiteboard)', async () => {
+  it('answers fixed-choice questions with one of the options (taps or wheel, no whiteboard)', async () => {
     const half = new HalfDecadeCategory('blue');
-    for (const [year, decades] of [[1987, [1980, 1990]], [2004, []], [1951, [1950]], [2024, [2020]]] as const) {
+    const near = new YearWindowCategory(4, 'yellow');
+    const exact = new ExactYearCategory('yellow');
+    for (const [year, decades] of [[1987, [1980, 1990]], [2004, []], [1951, [1950]], [2024, [2020]], [1942, [1950]]] as const) {
       const t = track({ year, yearPromise: Promise.resolve(year) });
-      for (const r of [0, 0.5, 0.99]) {
-        const q = await half.question(t, { artistNames: [], decades: [...decades] }, () => r);
-        expect(q.options!.length).toBeGreaterThanOrEqual(2);
-        expect(q.options).toContain(half.answer(t));
+      const ctx = { artistNames: [], decades: [...decades] };
+      const q = await half.question(t, ctx);
+      expect(q.picker).toEqual({ tolerance: 0 });
+      expect(q.options).toContain(half.answer(t));
+      for (const c of [near, exact]) {
+        const y = await c.question(t, ctx);
+        expect(c.correctOption(t, y.options!)).toBeGreaterThanOrEqual(0);
+        if (decades.length && year >= decades[0]) expect(y.options![0]).toBe(String(decades[0])); // só os anos das décadas
       }
     }
+    const aged = track({ facts: { source: 'A', albumName: 'X', albumOrder: 1, studioTitles: ['X'], pivot: 1987, born: 1960, group: false, rival: null } });
+    const age = new AgeCategory(2, 'orange');
+    const aq = age.question(aged);
+    expect(aq.options![age.correctOption(aged, aq.options!)]).toBe('27');
     const facts = { source: 'A', albumName: 'X', albumOrder: 1, studioTitles: ['X', 'Y'], pivot: 1987, born: null, group: null, rival: null };
     const ba = new BeforeAfterCategory('blue');
     for (const year of [1980, 1987, 1990]) expect(ba.question(track({ facts, year })).options).toContain(ba.answer(track({ facts, year })));
@@ -130,6 +140,17 @@ describe('categories', () => {
     expect(SIDES.expert.draw(ctx, track({ chorus: null }), () => 0.99)!.key).not.toBe('chorus');
     const q = await SIDES.expert.categories(ctx).find((c) => c.key === 'chorus')!.question(track({ chorus }), ctx);
     expect(q.lyric).toEqual(chorus);
+  });
+});
+
+describe('scoring', () => {
+  it('accepts wheel picks within the tolerance', async () => {
+    const { roundWinners } = await import('./multiplayer/roundCategory');
+    const cat = { name: 'n', color: 'c', ask: 'a', options: ['1985', '1986', '1987', '1988', '1989', '1990', '1991', '1992'], picker: { tolerance: 4 } };
+    const round = { revealed: true, n: 3, answer: 'Vale de 1983 a 1991', correct: 2, cat };
+    const answers = { a: { round: 3, choice: 6 }, b: { round: 3, choice: 7 }, c: { round: 2, choice: 2 } };
+    expect(roundWinners(round, answers)).toEqual(['a']);
+    expect(roundWinners({ ...round, cat: { ...cat, picker: { tolerance: 0 } } }, { a: { round: 3, choice: 2 }, b: { round: 3, choice: 3 } })).toEqual(['a']);
   });
 });
 

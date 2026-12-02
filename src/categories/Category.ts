@@ -14,8 +14,12 @@ export interface CategoryContext {
   pastArtists?: { artist: string; lang?: LangKey }[];
 }
 
-/** Pergunta na frente da carta; `options` e `lyric` aparecem por baixo da carta, no cartão de vidro. */
-export interface Question { ask: string; options?: string[]; lyric?: Chorus }
+/**
+ * Pergunta na frente da carta; `options` e `lyric` aparecem por baixo da carta, no cartão de vidro.
+ * Com `picker`, as opções são muitas (anos, idades): no telemóvel escolhe-se num <select> nativo (a roda do iOS)
+ * e não aparecem na carta. Vale a certa ou até `tolerance` opções ao lado (ex.: ±4 anos).
+ */
+export interface Question { ask: string; options?: string[]; lyric?: Chorus; picker?: { tolerance: number } }
 
 export abstract class Category {
   constructor(
@@ -43,6 +47,26 @@ export abstract class Category {
 
   /** Resposta certa, para a carta revelada. */
   abstract answer(track: Track, ctx: CategoryContext): string | Promise<string>;
+
+  /** Índice da opção certa (-1 se nenhuma). Por omissão, a opção igual à resposta. */
+  correctOption(_track: Track, options: string[], answer: string) {
+    return options.indexOf(answer);
+  }
+}
+
+const NOW = new Date().getFullYear();
+const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
+
+/**
+ * Anos para escolher: os das décadas escolhidas (outros davam a resposta); sem décadas, de 1950 até hoje.
+ * Se o ano certo ficar de fora (raro), alarga até ele.
+ */
+export function yearOptions(ctx: CategoryContext, year: number | null) {
+  const ds = ctx.decades;
+  let from = ds.length ? Math.min(...ds) : 1950;
+  let to = ds.length ? Math.min(Math.max(...ds) + 9, NOW) : NOW;
+  if (year) { from = Math.min(from, year); to = Math.max(to, year); }
+  return range(from, to).map(String);
 }
 
 // ---------- Categorias com o ano ----------
@@ -54,14 +78,24 @@ abstract class YearCategory extends Category {
   protected abstract answerFor(year: number, ctx?: CategoryContext): string;
 }
 
-export class YearWindowCategory extends YearCategory {
+/** Ano numa roda de anos; vale ±range. */
+abstract class YearPickerCategory extends YearCategory {
+  protected tolerance = 0;
+  async question(t: Track, ctx: CategoryContext) {
+    return { ask: this.ask, options: yearOptions(ctx, await t.yearPromise), picker: { tolerance: this.tolerance } };
+  }
+  correctOption(t: Track, options: string[]) { return t.year ? options.indexOf(String(t.year)) : -1; }
+}
+
+export class YearWindowCategory extends YearPickerCategory {
   constructor(readonly range: number, color: CategoryTone) {
     super(
       `near${range}`,
       `${range} ano${range > 1 ? 's' : ''} para cima ou para baixo`,
-      range > 1 ? `Escreve o ano. Vale se errares por ${range} anos ou menos.` : 'Escreve o ano. Vale se errares por 1 ano.',
+      range > 1 ? `Escolhe o ano. Vale se errares por ${range} anos ou menos.` : 'Escolhe o ano. Vale se errares por 1 ano.',
       color,
     );
+    this.tolerance = range;
   }
   protected answerFor(y: number) { return `Vale de ${y - this.range} a ${y + this.range}`; }
 }
@@ -92,30 +126,19 @@ export function halfDecadeLabel(half: number) {
   return `${half % 2 ? 'Fim' : 'Início'} dos anos ${d < 2000 ? String(d).slice(2) : d}`;
 }
 
-/** Década e metade (ex.: "fim dos anos 80"): a versão mais apertada de "Antes de…?". Escolhe-se entre 4 metades seguidas. */
+/** Década e metade (ex.: "fim dos anos 80"): a versão mais apertada de "Antes de…?". Escolhe-se numa roda. */
 export class HalfDecadeCategory extends YearCategory {
   constructor(color: CategoryTone) { super('half_decade', 'Início ou fim da década', 'Em que década saiu, e foi no início (0–4) ou no fim (5–9)?', color); }
-  async question(t: Track, ctx: CategoryContext, rng: () => number = Math.random) {
-    const y = await t.yearPromise; // o mesmo ano que a carta mostra ao revelar
-    if (!y) return { ask: this.ask };
-    const half = Math.floor(y / 5);
-    // As metades das décadas escolhidas (as outras davam a resposta); sem décadas, de 1950 até hoje.
-    let pool = ctx.decades.length ? [...ctx.decades].sort((a, b) => a - b).flatMap((d) => [d / 5, d / 5 + 1]) : [];
-    if (!pool.includes(half)) {
-      const last = Math.floor(new Date().getFullYear() / 5);
-      pool = Array.from({ length: last - 390 + 1 }, (_, i) => 390 + i);
-      if (!pool.includes(half)) pool = [half - 2, half - 1, half, half + 1];
-    }
-    const size = Math.min(4, pool.length);
-    const at = pool.indexOf(half);
-    const lo = Math.max(0, Math.min(pool.length - size, at - Math.floor(rng() * size)));
-    return { ask: this.ask, options: pool.slice(lo, lo + size).map(halfDecadeLabel) };
+  async question(t: Track, ctx: CategoryContext) {
+    // As metades dos anos possíveis (yearOptions), pelo ano que a carta mostra ao revelar.
+    const halves = new Set(yearOptions(ctx, await t.yearPromise).map((y) => Math.floor(Number(y) / 5)));
+    return { ask: this.ask, options: [...halves].map(halfDecadeLabel), picker: { tolerance: 0 } };
   }
   protected answerFor(y: number) { return halfDecadeLabel(Math.floor(y / 5)); }
 }
 
-export class ExactYearCategory extends YearCategory {
-  constructor(color: CategoryTone) { super('exact', 'Ano exato', 'Escreve o ano. Só vale o ano certo.', color); }
+export class ExactYearCategory extends YearPickerCategory {
+  constructor(color: CategoryTone) { super('exact', 'Ano exato', 'Escolhe o ano. Só vale o ano certo.', color); }
   protected answerFor(y: number) { return String(y); }
 }
 
@@ -236,9 +259,17 @@ export class AgeCategory extends ArtistCategory {
   question(t: Track) {
     const f = t.facts;
     if (!f) return { ask: this.ask };
-    return { ask: f.group
-      ? `Há quantos anos existiam os ${f.source} quando saiu? Vale ±${this.range}.`
-      : `Que idade tinha ${f.source} quando saiu? Vale ±${this.range}.` };
+    return {
+      ask: f.group
+        ? `Há quantos anos existiam os ${f.source} quando saiu? Vale ±${this.range}.`
+        : `Que idade tinha ${f.source} quando saiu? Vale ±${this.range}.`,
+      options: range(f.group ? 0 : 10, 99).map(String), // idades numa roda
+      picker: { tolerance: this.range },
+    };
+  }
+  correctOption(t: Track, options: string[]) {
+    const born = t.facts?.born;
+    return born && t.year ? options.indexOf(String(t.year - born)) : -1;
   }
   answer(t: Track) {
     const { born, group } = this.facts(t);

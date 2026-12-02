@@ -14,7 +14,7 @@ import { Controls } from '../components/Controls';
 import { Progress } from '../components/Progress';
 import { History } from '../components/History';
 import { GlassCard } from '../components/GlassCard';
-import { RESULT_DELAY_MS, type RoundCategory, publicCategory, roundWinners, tally } from './roundCategory';
+import { RESULT_DELAY_MS, type RoundCategory, choiceOk, publicCategory, roundWinners, tally } from './roundCategory';
 import { GameOver, Leaderboard } from './Leaderboard';
 import {
   type Answer, type Player, type Session, awardPoints, createSession, endSession, joinUrl, lockRound, onCommand, resetGame,
@@ -57,7 +57,7 @@ function Lobby({ code, players, host, sound, onSound, error }: {
 }
 
 /** Resposta certa da ronda, por baixo dos quadros dos jogadores. */
-interface Solution { year: number | null; artist: string; title: string; category?: { name: string; color: string; answer: string } }
+interface Solution { year: number | null; artist: string; title: string; category?: { name: string; color: string; answer: string; correct?: number } }
 
 /** Quadro de cada jogador com o nome por baixo e, a aparecer devagar, a resposta certa. */
 function Results({ players, answers, round, cat, solution, votes }: {
@@ -66,13 +66,29 @@ function Results({ players, answers, round, cat, solution, votes }: {
 }) {
   const answerOf = (id: string) => (answers[id]?.round === round ? answers[id] : undefined);
   // Categorias com opções: em vez dos quadros, as opções com quem escolheu cada uma.
-  const options = cat?.options?.length && !cat.lyric ? cat.options : null;
+  const options = cat?.options?.length && !cat.lyric && !cat.picker ? cat.options : null;
+  // Rodas (anos, idades): o que cada um escolheu, a verde ou vermelho depois de revelar.
+  const picks = cat?.options?.length && cat.picker ? cat.options : null;
+  const right = (choice?: number) => choiceOk({ answer: solution?.category?.answer, correct: solution?.category?.correct, cat }, choice);
   const cols = players.length <= 4 ? Math.max(players.length, 1) : players.length <= 8 ? 4 : 5;
   const rows = Math.ceil(players.length / cols);
   return (
     <section className="tv-results" role="dialog" aria-label="Respostas">
       <h1>Results are in!</h1>
-      {options ? (
+      {picks ? (
+        <ul className="tv-picks">
+          {players.map(([id, p]) => {
+            const c = answerOf(id)?.choice;
+            const state = !solution || c == null ? '' : right(c) ? 'right' : 'wrong';
+            return (
+              <li key={id} className={state || undefined}>
+                <span>{p.name}</span>
+                <b>{c == null ? 'Sem resposta' : picks[c]}</b>
+              </li>
+            );
+          })}
+        </ul>
+      ) : options ? (
         <div className="tv-results-choices">
           <GlassCard color={cat!.color} options={options} delayMs={RESULT_DELAY_MS}
             correct={solution?.category ? options.indexOf(solution.category.answer) : -1}
@@ -232,7 +248,7 @@ export default function TvApp() {
       .filter(([, a]) => a.round === game.round && (a.text || a.drawing))
       .map(([id]) => [id, true] as const);
     void revealRound(code, {
-      revealed: true, answer: answerText ?? null, year: game.year, title: t.title, artist: t.artists.join(', '),
+      revealed: true, answer: answerText ?? null, correct: game.answer?.correct ?? null, year: game.year, title: t.title, artist: t.artists.join(', '),
       answered: answeredIds.length ? Object.fromEntries(answeredIds) : null,
     });
   }, [code, game.round, game.revealed, game.year, answerText]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -248,7 +264,9 @@ export default function TvApp() {
   const solution: Solution | undefined = game.revealed && game.year !== undefined && game.track && answerText !== '…'
     ? {
       year: game.year, artist: game.track.artists.join(', '), title: game.track.title,
-      category: game.answer ? { name: game.answer.name, color: game.answer.color, answer: game.answer.answer } : undefined,
+      category: game.answer
+        ? { name: game.answer.name, color: game.answer.color, answer: game.answer.answer, correct: game.answer.correct }
+        : undefined,
     }
     : undefined;
 

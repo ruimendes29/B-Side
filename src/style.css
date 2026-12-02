@@ -556,6 +556,26 @@ kbd {
 .host-controls { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 .host-controls .btn { padding: 10px 16px; }
 
+/* Roda de anos/idades no telemóvel: <select> nativo (no iOS abre a roda de opções). */
+.picker { display: flex; gap: 10px; align-items: stretch; }
+.picker select {
+  flex: 1; min-width: 0; font: inherit; font-size: 22px; font-weight: 800; text-align: center; color: var(--text);
+  padding: 12px 14px; border-radius: 12px; border: 1px solid #3e3e3e; background: var(--elev-3);
+}
+.picker .btn { min-width: 8.5em; } /* "Enviar" e "Enviada ✓" com a mesma largura */
+
+/* TV: o que cada um escolheu na roda */
+.tv-picks {
+  list-style: none; margin: 0; padding: 0; width: min(70vh, 90vw);
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(30vh, 40vw), 1fr)); gap: 1vh 2vw; font-size: min(3.2vh, 26px);
+}
+.tv-picks li {
+  display: flex; justify-content: space-between; gap: 1vh; padding: 1.2vh 2vh; border-radius: 12px; background: var(--elev-3);
+  transition: background .4s 1.2s, box-shadow .4s 1.2s; /* a cor aparece com a resposta certa (RESULT_DELAY_MS) */
+}
+.tv-picks li.right { background: rgba(30, 215, 96, .18); box-shadow: inset 0 0 0 2px var(--green); }
+.tv-picks li.wrong { background: rgba(255, 107, 107, .14); box-shadow: inset 0 0 0 2px #ff6b6b; }
+
 /* Quadro branco */
 .board-wrap { display: flex; flex-direction: column; gap: 10px; }
 .board-bar { display: flex; align-items: center; justify-content: space-between; }

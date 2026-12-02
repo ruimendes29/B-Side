@@ -8,7 +8,7 @@ interface Props {
   revealed: boolean;
   year: number | null | undefined;
   front: { cat: CategoryView; rolling: boolean } | null;
-  answer: (CategoryView & { answer: string }) | null;
+  answer: (CategoryView & { answer: string; correct?: number }) | null;
   spinning: boolean;
   onReveal: () => void;
 }
@@ -30,7 +30,7 @@ export function Card({ phase, track, revealed, year, front, answer, spinning, on
   if (spinning) msg = 'A sortear a categoria…';
   const showAnswer = revealed && year !== undefined && answer;
   const q = front && !front.rolling ? front.cat : null;
-  const options = q?.options;
+  const options = q?.picker ? undefined : q?.options; // anos e idades: são muitas, escolhem-se no telemóvel
 
   return (
     <>
@@ -73,7 +73,7 @@ export function Card({ phase, track, revealed, year, front, answer, spinning, on
       </div>
       {q && (options?.length || q.lyric) && (
         <GlassCard color={q.color} options={options} lyric={q.lyric} revealed={Boolean(showAnswer)}
-          correct={showAnswer && options ? options.indexOf(answer.answer) : -1} />
+          correct={showAnswer && options ? answer.correct ?? options.indexOf(answer.answer) : -1} />
       )}
     </>
   );

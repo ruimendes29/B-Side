@@ -27,7 +27,8 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
   const [year, setYear] = useState<number | null | undefined>(undefined); // undefined = ainda a confirmar
   const [round, setRound] = useState(0);
   const [front, setFront] = useState<{ cat: CategoryView; rolling: boolean } | null>(null);
-  const [answer, setAnswer] = useState<CategoryView & { answer: string } | null>(null);
+  /** `correct`: índice da opção certa, nas categorias com opções. */
+  const [answer, setAnswer] = useState<CategoryView & { answer: string; correct?: number } | null>(null);
   const [clip, setClip] = useState<Clip | null>(null);
   const [spinning, setSpinning] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(() => store.get('history', []));
@@ -41,6 +42,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     clipStart: null as number | null,
     revealed: false,
     category: null as Category | null,
+    question: null as Question | null,
     playId: 0,
     spinId: 0,
     stopTimer: 0,
@@ -150,6 +152,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     }
     const q = await question; // as opções da IA podem chegar depois da roleta
     if (id !== r.spinId) return false;
+    r.question = q;
     setFront({ cat: view(cat, q), rolling: false });
     setSpinning(false);
     await sleep(500);
@@ -158,6 +161,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
 
   function clearCategory() {
     r.category = null;
+    r.question = null;
     setFront(null);
   }
 
@@ -226,7 +230,10 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     const cat = r.category;
     if (cat) {
       setAnswer({ ...view(cat), answer: '…' });
-      Promise.resolve(cat.answer(t, ctx())).then((a) => { if (r.track === t) setAnswer({ ...view(cat), answer: a }); });
+      const options = r.question?.options;
+      Promise.resolve(cat.answer(t, ctx())).then((a) => {
+        if (r.track === t) setAnswer({ ...view(cat), answer: a, ...(options ? { correct: cat.correctOption(t, options, a) } : {}) });
+      });
     }
     setHistory((h) => {
       const next = [{

@@ -30,6 +30,8 @@ export interface RoundInfo {
   locked?: boolean;
   revealed: boolean;
   answer?: string | null;
+  /** Índice da opção certa (categorias com opções). */
+  correct?: number | null;
   year?: number | null;
   title?: string;
   artist?: string;

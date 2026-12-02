@@ -9,6 +9,8 @@ export interface RoundCategory {
   color: string;
   ask: string;
   options?: string[];
+  /** Muitas opções (anos, idades): escolhe-se num <select>; vale até `tolerance` opções ao lado da certa. */
+  picker?: { tolerance: number };
   /** A letra só leva o número de palavras escondidas, nunca as palavras. */
   lyric?: { shown: string; blanks: number };
 }
@@ -17,6 +19,7 @@ export function publicCategory(c: CategoryView): RoundCategory {
   return {
     name: c.name, color: c.color, ask: c.ask,
     ...(c.options ? { options: c.options } : {}),
+    ...(c.picker ? { picker: c.picker } : {}),
     ...(c.lyric ? { lyric: { shown: c.lyric.shown, blanks: c.lyric.hidden.length } } : {}),
   };
 }
@@ -32,20 +35,36 @@ export function tally(target: string, votes: Record<string, Record<string, boole
   return { approve, reject, ok: approve > reject };
 }
 
+/** Índice da opção certa: o que a TV mandou ao revelar ou, sem isso, a opção igual à resposta. */
+export function correctIndex(round: { answer?: string | null; correct?: number | null; cat: RoundCategory | null }) {
+  if (round.correct != null) return round.correct;
+  return round.answer && round.cat?.options ? round.cat.options.indexOf(round.answer) : -1;
+}
+
+/** A escolha vale? (a certa, ou dentro da tolerância nas rodas). */
+export function choiceOk(round: Parameters<typeof correctIndex>[0], choice: number | undefined) {
+  const right = correctIndex(round);
+  return right >= 0 && choice != null && Math.abs(choice - right) <= (round.cat?.picker?.tolerance ?? 0);
+}
+
 /**
  * Quem ganha um ponto nesta ronda: nas categorias com opções, quem tocou na certa;
  * nas outras, quem tem mais aprovações do que rejeições. Só depois de revelar.
  */
 export function roundWinners(
-  round: { revealed: boolean; n: number; answer?: string | null; cat: RoundCategory | null; answered?: Record<string, true> | null } | undefined,
+  round: {
+    revealed: boolean; n: number; answer?: string | null; correct?: number | null; cat: RoundCategory | null; answered?: Record<string, true> | null;
+  } | undefined,
   answers: Record<string, { round: number; choice?: number }> = {},
   votes: Record<string, Record<string, boolean>> = {},
 ): string[] {
   if (!round?.revealed) return [];
   const options = round.cat?.options?.length && !round.cat.lyric ? round.cat.options : null;
   if (options) {
-    const right = round.answer ? options.indexOf(round.answer) : -1;
-    return right < 0 ? [] : Object.entries(answers).filter(([, a]) => a.round === round.n && a.choice === right).map(([id]) => id);
+    const right = correctIndex(round);
+    const tol = round.cat?.picker?.tolerance ?? 0;
+    return right < 0 ? [] : Object.entries(answers)
+      .filter(([, a]) => a.round === round.n && a.choice != null && Math.abs(a.choice - right) <= tol).map(([id]) => id);
   }
   return Object.keys(round.answered ?? {}).filter((id) => tally(id, votes).ok);
 }

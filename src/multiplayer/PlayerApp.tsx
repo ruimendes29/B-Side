@@ -13,7 +13,7 @@ import { LanguagesPanel } from '../components/settings/LanguagesPanel';
 import { ClipPanel } from '../components/settings/ClipPanel';
 import { Whiteboard } from './Whiteboard';
 import { VotePanel } from './VotePanel';
-import { RESULT_DELAY_MS } from './roundCategory';
+import { RESULT_DELAY_MS, choiceOk, correctIndex } from './roundCategory';
 import { GearIcon } from '../components/icons';
 import { modals } from '../modals/ModalService';
 import {
@@ -59,6 +59,19 @@ function openGameSettings(code: string, saved: Partial<Settings> | undefined, se
     ),
     onSave: (s) => setSessionSettings(code, s),
   });
+}
+
+/** Anos e idades: <select> nativo (no iOS abre a roda). Começa a meio da lista, para não sugerir nada. */
+function Picker({ options, sent, onSubmit }: { options: string[]; sent?: number; onSubmit: (i: number) => void }) {
+  const [i, setI] = useState(sent ?? Math.floor(options.length / 2));
+  return (
+    <form className="picker" onSubmit={(e) => { e.preventDefault(); onSubmit(i); }}>
+      <select value={i} onChange={(e) => setI(Number(e.target.value))} aria-label="A tua resposta">
+        {options.map((o, k) => <option key={k} value={k}>{o}</option>)}
+      </select>
+      <button type="submit" className="btn btn-green">{sent === i ? 'Enviada ✓' : 'Enviar'}</button>
+    </form>
+  );
 }
 
 export default function PlayerApp({ initialCode }: { initialCode: string }) {
@@ -164,7 +177,8 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
       const cat = round.cat;
       const answerWords = round.revealed && round.answer ? round.answer.split(' ') : null;
       // Com opções escolhe-se com um toque, sem quadro.
-      const choosing = !!cat?.options?.length && !cat.lyric;
+      const picking = !!cat?.options?.length && !!cat.picker;
+      const choosing = !!cat?.options?.length && !cat.lyric && !picking;
       const open = !round.revealed && !round.locked;
       const picked = choice?.round === round.n ? choice.i : undefined;
       // Respostas dos outros para votar (as minhas não).
@@ -176,9 +190,9 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
             {cat && <span className="player-cat" style={{ '--cat': cat.color } as React.CSSProperties}>{cat.name}</span>}
           </div>
           {cat && <p className="player-ask">{cat.ask}</p>}
-          {cat && (cat.options || cat.lyric) && (
+          {cat && ((cat.options && !picking) || cat.lyric) && (
             <GlassCard color={cat.color} options={cat.options} revealed={round.revealed} delayMs={RESULT_DELAY_MS}
-              correct={round.revealed && cat.options && round.answer ? cat.options.indexOf(round.answer) : -1}
+              correct={round.revealed ? correctIndex(round) : -1}
               picked={picked} onPick={choosing && open ? (i) => void send({ round: round.n, choice: i }) : undefined}
               lyric={cat.lyric && { shown: cat.lyric.shown, hidden: answerWords ?? Array<string>(cat.lyric.blanks).fill('') }} />
           )}
@@ -190,10 +204,15 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
               <b className="b-year">{round.year ?? '????'}</b>
               <span>{round.artist} · <i>{round.title}</i></span>
               {round.answer && <span>Resposta: <b>{round.answer}</b></span>}
+              {picking && picked != null && (
+                <span>Escolheste <b>{cat.options![picked]}</b> {choiceOk(round, picked) ? '✓' : '✗'}</span>
+              )}
               <p className="hint">Vê as respostas de todos na TV.</p>
             </div>
           ) : round.locked ? (
             <p className="player-wait"><b>Results are in!</b><br />Olha para a TV.</p>
+          ) : picking ? (
+            <Picker key={round.n} options={cat.options!} sent={picked} onSubmit={(i) => void send({ round: round.n, choice: i })} />
           ) : choosing ? null : (
             <Whiteboard key={round.n} round={round.n} onSubmit={send} sent={sentRound === round.n} />
           )}

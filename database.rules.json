@@ -21,7 +21,7 @@
             "round": { ".validate": "newData.isNumber()" },
             "text": { ".validate": "newData.isString() && newData.val().length <= 300" },
             "drawing": { ".validate": "newData.isString() && newData.val().length <= 300000 && newData.val().beginsWith('data:image/png;base64,')" },
-            "choice": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 10" },
+            "choice": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 200" },
             "$other": { ".validate": false }
           }
         },
