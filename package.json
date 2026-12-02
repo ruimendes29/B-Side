@@ -10,6 +10,7 @@
     "emulators": "firebase emulators:start --only auth,database --project demo-b-side"
   },
   "dependencies": {
+    "@huggingface/transformers": "4.3.2",
     "canvas-confetti": "1.9.4",
     "firebase": "13.3.0",
     "qrcode": "1.5.4",

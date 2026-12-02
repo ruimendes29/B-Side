@@ -76,20 +76,42 @@ export function pivotYear(decades: number[]) {
 // A chave continua 'before2000' por causa do histórico guardado.
 export class BeforeYearCategory extends YearCategory {
   constructor(color: CategoryTone) { super('before2000', 'Antes de…?', 'Saiu antes do ano da carta? Sim ou não.', color); }
-  question(_t: Track, ctx: CategoryContext) { return { ask: `Saiu antes de ${pivotYear(ctx.decades)}? Sim ou não.` }; }
+  question(_t: Track, ctx: CategoryContext) {
+    const p = pivotYear(ctx.decades);
+    return { ask: `Saiu antes de ${p}?`, options: [`Sim, antes de ${p}`, `Não, ${p} ou depois`] };
+  }
   protected answerFor(y: number, ctx?: CategoryContext) {
     const p = pivotYear(ctx?.decades ?? []);
     return y < p ? `Sim, antes de ${p}` : `Não, ${p} ou depois`;
   }
 }
 
-/** Década e metade (ex.: "fim dos anos 80"): a versão mais apertada de "Antes de…?". */
+/** Metade de década, contada em blocos de 5 anos (1985 -> 397): "Fim dos anos 80". */
+export function halfDecadeLabel(half: number) {
+  const d = Math.floor(half / 2) * 10;
+  return `${half % 2 ? 'Fim' : 'Início'} dos anos ${d < 2000 ? String(d).slice(2) : d}`;
+}
+
+/** Década e metade (ex.: "fim dos anos 80"): a versão mais apertada de "Antes de…?". Escolhe-se entre 4 metades seguidas. */
 export class HalfDecadeCategory extends YearCategory {
   constructor(color: CategoryTone) { super('half_decade', 'Início ou fim da década', 'Em que década saiu, e foi no início (0–4) ou no fim (5–9)?', color); }
-  protected answerFor(y: number) {
-    const d = Math.floor(y / 10) * 10;
-    return `${y % 10 < 5 ? 'Início' : 'Fim'} dos anos ${d < 2000 ? String(d).slice(2) : d} (${y})`;
+  async question(t: Track, ctx: CategoryContext, rng: () => number = Math.random) {
+    const y = await t.yearPromise; // o mesmo ano que a carta mostra ao revelar
+    if (!y) return { ask: this.ask };
+    const half = Math.floor(y / 5);
+    // As metades das décadas escolhidas (as outras davam a resposta); sem décadas, de 1950 até hoje.
+    let pool = ctx.decades.length ? [...ctx.decades].sort((a, b) => a - b).flatMap((d) => [d / 5, d / 5 + 1]) : [];
+    if (!pool.includes(half)) {
+      const last = Math.floor(new Date().getFullYear() / 5);
+      pool = Array.from({ length: last - 390 + 1 }, (_, i) => 390 + i);
+      if (!pool.includes(half)) pool = [half - 2, half - 1, half, half + 1];
+    }
+    const size = Math.min(4, pool.length);
+    const at = pool.indexOf(half);
+    const lo = Math.max(0, Math.min(pool.length - size, at - Math.floor(rng() * size)));
+    return { ask: this.ask, options: pool.slice(lo, lo + size).map(halfDecadeLabel) };
   }
+  protected answerFor(y: number) { return halfDecadeLabel(Math.floor(y / 5)); }
 }
 
 export class ExactYearCategory extends YearCategory {
@@ -101,7 +123,8 @@ export class ExactYearCategory extends YearCategory {
 
 export class ChorusCategory extends Category {
   override readonly weight = 2; // o Rui quer a letra mais vezes
-  constructor(color: CategoryTone) { super('chorus', 'Completar o refrão', 'Escreve as palavras que faltam no verso do refrão.', color); }
+  // O verso nunca é um que se ouve no excerto (TrackPicker), por isso pode não ser o refrão.
+  constructor(color: CategoryTone) { super('chorus', 'Completar a letra', 'Escreve as palavras que faltam neste verso.', color); }
   isAvailable(t: Track) { return Boolean(t.chorus); }
   question(t: Track) { return { ask: this.ask, lyric: t.chorus ?? undefined }; }
   answer(t: Track) { return t.chorus?.hidden.join(' ') ?? '—'; }
@@ -125,7 +148,7 @@ export class TitleChoiceCategory extends Category {
 }
 
 export class SingerCategory extends Category {
-  constructor(color: CategoryTone) { super('artist', 'Grupo ou cantor', 'Quem canta? Num dueto basta o artista principal.', color); }
+  constructor(color: CategoryTone) { super('artist', 'Escreve quem canta', 'Quem canta? Num dueto basta o artista principal.', color); }
   answer(t: Track) { return t.artists.join(', '); }
 }
 
@@ -176,11 +199,14 @@ abstract class ArtistCategory extends Category {
 export class BeforeAfterCategory extends ArtistCategory {
   constructor(color: CategoryTone) { super('before_after', 'Antes ou depois de…', 'Foi lançada antes ou depois de uma data?', color); }
   isAvailable(t: Track) { return Boolean(t.facts && t.facts.studioTitles.length >= 2); }
-  question(t: Track) { return { ask: t.facts ? `Foi lançada antes ou depois de ${t.facts.pivot}?` : this.ask }; }
+  private options = (pivot: number) => [`Antes de ${pivot}`, `Em ${pivot}`, `Depois de ${pivot}`];
+  question(t: Track) {
+    return t.facts ? { ask: `Foi lançada antes ou depois de ${t.facts.pivot}?`, options: this.options(t.facts.pivot) } : { ask: this.ask };
+  }
   answer(t: Track) {
     const { pivot } = this.facts(t);
-    if (t.year === pivot) return `No mesmo ano (${t.year})`;
-    return t.year! < pivot ? `Antes (${t.year})` : `Depois (${t.year})`;
+    const [before, same, after] = this.options(pivot);
+    return t.year === pivot ? same : t.year! < pivot ? before : after;
   }
 }
 
@@ -224,9 +250,10 @@ export class AgeCategory extends ArtistCategory {
 export class PopularityCategory extends ArtistCategory {
   constructor(color: CategoryTone) { super('popularity', 'Mais ou menos famosa?', 'É mais ou menos famosa do que outra música do artista?', color); }
   isAvailable(t: Track) { return Boolean(t.facts?.rival && t.rank); }
-  question(t: Track) { return { ask: t.facts?.rival ? `É mais ou menos famosa do que «${t.facts.rival.title}»?` : this.ask }; }
-  answer(t: Track) {
-    const { rival } = this.facts(t);
-    return `${t.rank! > rival!.rank ? 'Mais' : 'Menos'} famosa do que «${rival!.title}»`;
+  question(t: Track) {
+    return t.facts?.rival
+      ? { ask: `É mais ou menos famosa do que «${t.facts.rival.title}»?`, options: ['Mais famosa', 'Menos famosa'] }
+      : { ask: this.ask };
   }
+  answer(t: Track) { return t.rank! > this.facts(t).rival!.rank ? 'Mais famosa' : 'Menos famosa'; }
 }

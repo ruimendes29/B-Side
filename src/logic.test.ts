@@ -3,10 +3,12 @@ import type { Track } from './types';
 import { languages } from './languages/LanguageService';
 import { addShare, languageShares, removeShare, setShare } from './lib/shares';
 import { BlockList } from './services/BlockList';
-import { chorusFromLyrics } from './services/LyricsService';
+import { chorusFromLyrics, lyricLines, unheardLine } from './services/LyricsService';
 import { cleanDecoys, decoyPrompt } from './services/TitleDecoyService';
 import { ARTIST_SIDES, SIDES } from './categories/sides';
-import { AgeCategory, BeforeYearCategory, HalfDecadeCategory, PopularityCategory, YearWindowCategory, pivotYear } from './categories/Category';
+import {
+  AgeCategory, BeforeAfterCategory, BeforeYearCategory, HalfDecadeCategory, PopularityCategory, YearWindowCategory, pivotYear,
+} from './categories/Category';
 
 const track = (over: Partial<Track> = {}): Track => ({
   id: 'dz1', deezerId: 1, title: 'Song', artists: ['Artist'], year: 1987, yearPromise: Promise.resolve(1987), preview: '', ...over,
@@ -50,8 +52,8 @@ describe('BlockList', () => {
 describe('categories', () => {
   it('answers year categories', () => {
     expect(new YearWindowCategory(3, 'purple').answer(track())).toBe('Vale de 1984 a 1990');
-    expect(new HalfDecadeCategory('blue').answer(track({ year: 2004 }))).toBe('Início dos anos 2000 (2004)');
-    expect(new HalfDecadeCategory('blue').answer(track())).toBe('Fim dos anos 80 (1987)');
+    expect(new HalfDecadeCategory('blue').answer(track({ year: 2004 }))).toBe('Início dos anos 2000');
+    expect(new HalfDecadeCategory('blue').answer(track())).toBe('Fim dos anos 80');
     expect(new HalfDecadeCategory('blue').answer(track({ year: null }))).toBe('Ano desconhecido');
   });
   it('draws only categories the track supports in artist mode', () => {
@@ -78,7 +80,8 @@ describe('categories', () => {
     expect(age.isAvailable(track({ facts: { ...facts, born: null } }))).toBe(false);
     const pop = new PopularityCategory('blue');
     expect(pop.question(t).ask).toBe('É mais ou menos famosa do que «Contentores»?');
-    expect(pop.answer(t)).toBe('Mais famosa do que «Contentores»');
+    expect(pop.answer(t)).toBe('Mais famosa');
+    expect(pop.question(t).options).toContain(pop.answer(t));
     expect(pop.isAvailable(track({ facts: { ...facts, rival: null }, rank: 900 }))).toBe(false);
   });
   it('splits the chosen decades for "before"', () => {
@@ -88,8 +91,23 @@ describe('categories', () => {
     expect(pivotYear([])).toBe(2000);
     const before = new BeforeYearCategory('yellow');
     const ctx = { artistNames: [], decades: [1980, 1990] };
-    expect(before.question(track(), ctx).ask).toBe('Saiu antes de 1990? Sim ou não.');
+    expect(before.question(track(), ctx).ask).toBe('Saiu antes de 1990?');
     expect(before.answer(track({ year: 1992 }), ctx)).toBe('Não, 1990 ou depois');
+    expect(before.question(track(), ctx).options).toEqual(['Sim, antes de 1990', 'Não, 1990 ou depois']);
+  });
+  it('answers fixed-choice questions with one of the options (taps, no whiteboard)', async () => {
+    const half = new HalfDecadeCategory('blue');
+    for (const [year, decades] of [[1987, [1980, 1990]], [2004, []], [1951, [1950]], [2024, [2020]]] as const) {
+      const t = track({ year, yearPromise: Promise.resolve(year) });
+      for (const r of [0, 0.5, 0.99]) {
+        const q = await half.question(t, { artistNames: [], decades: [...decades] }, () => r);
+        expect(q.options!.length).toBeGreaterThanOrEqual(2);
+        expect(q.options).toContain(half.answer(t));
+      }
+    }
+    const facts = { source: 'A', albumName: 'X', albumOrder: 1, studioTitles: ['X', 'Y'], pivot: 1987, born: null, group: null, rival: null };
+    const ba = new BeforeAfterCategory('blue');
+    for (const year of [1980, 1987, 1990]) expect(ba.question(track({ facts, year })).options).toContain(ba.answer(track({ facts, year })));
   });
   it('offers "Quem canta?" on side A', async () => {
     const h = (artist: string, lang: 'pt' | 'en' = 'pt') => ({ artist, lang });
@@ -116,6 +134,18 @@ describe('categories', () => {
 });
 
 describe('chorus', () => {
+  it('never asks a line that is heard in the clip', () => {
+    const text = 'first verse goes here\nla la sing it loud now\nsecond verse goes slowly\nla la sing it loud now';
+    const lines = lyricLines(text);
+    expect(lines[0]).toBe('la la sing it loud now');
+    // Nada ouvido: fica o refrão.
+    expect(unheardLine(lines, new Set(['drums', 'yeah']))).toEqual({ shown: 'la la sing it', hidden: ['loud', 'now'] });
+    // O refrão ouve-se no excerto: passa ao primeiro verso que não se ouve.
+    const heard = new Set(['sing', 'it', 'loud', 'now', 'first', 'here']);
+    expect(unheardLine(lines, heard)).toEqual({ shown: 'second verse', hidden: ['goes', 'slowly'] });
+    // As palavras escondidas ouvidas também contam como ouvido.
+    expect(unheardLine(['nothing matches except hidden words'], new Set(['hidden', 'words']))).toBeNull();
+  });
   it('hides the end of the most repeated line', () => {
     const text = 'first verse line here\nla la sing it loud now!\nanother verse line here\nla la sing it loud now';
     expect(chorusFromLyrics(text)).toEqual({ shown: 'la la sing it', hidden: ['loud', 'now'] });

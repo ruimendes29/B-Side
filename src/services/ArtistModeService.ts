@@ -2,12 +2,11 @@
 // As músicas, os excertos e a popularidade vêm da Deezer. Os álbuns vêm do MusicBrainz, porque a
 // Deezer mistura álbuns de estúdio com edições de aniversário, ao vivo e compilações, e dá muitas
 // vezes o ano da reedição (ex.: "Contentores" dos Xutos aparecia como 2014 em vez de 1987).
-import type { ArtistRef, Chorus, Track } from '../types';
+import type { ArtistRef, Track } from '../types';
 import { cleanTitle, pick } from '../lib/util';
 import { isGroupType } from '../categories/Category';
 import { deezer, rankThreshold, type DzTrack } from './DeezerService';
 import { musicBrainz, type StudioAlbum } from './MusicBrainzService';
-import { lyrics } from './LyricsService';
 import { BlockList } from './BlockList';
 
 interface ArtistIndex {
@@ -79,17 +78,16 @@ export class ArtistModeService {
         && !blocked.has(src.name));
       if (!ok.length) continue;
       const t = pick(ok);
-      const title = cleanTitle(t.title) || t.title;
-      const [found, chorus] = await Promise.all([this.appearance(idx, src, t), lyrics.chorusLine(t.artist?.name || src.name, title)]);
+      const found = await this.appearance(idx, src, t);
       const album = found && idx.byId.get(found.albumId);
       if (!found || !album) { exclude.add(`dz${t.id}`); continue; } // não está em nenhum álbum de estúdio
-      return this.toTrack(t, src, idx, album, chorus);
+      return this.toTrack(t, src, idx, album);
     }
     throw lastError instanceof Error ? lastError
       : new Error('Não encontrei músicas destes artistas em álbuns de estúdio. Experimenta outros artistas ou outro filtro de fama.');
   }
 
-  private toTrack(t: DzTrack, src: ArtistRef, idx: ArtistIndex, album: StudioAlbum, chorus: Chorus | null): Track {
+  private toTrack(t: DzTrack, src: ArtistRef, idx: ArtistIndex, album: StudioAlbum): Track {
     // Outra música do mesmo artista, para "mais ou menos famosa?" (com popularidade diferente).
     const others = idx.tracks.filter((o) => o.id !== t.id && o.rank && t.rank && o.rank !== t.rank
       && cleanTitle(o.title) !== cleanTitle(t.title));
@@ -110,7 +108,6 @@ export class ArtistModeService {
         group: idx.group,
         rival: rival && { title: cleanTitle(rival.title) || rival.title, rank: rival.rank! },
       },
-      chorus,
     };
   }
 }

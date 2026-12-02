@@ -7,7 +7,8 @@ import { musicBrainz } from './MusicBrainzService';
 import { wikidata } from './WikidataService';
 import { artistMode } from './ArtistModeService';
 import { BlockList } from './BlockList';
-import { lyrics } from './LyricsService';
+import { lyrics, unheardLine } from './LyricsService';
+import { whisper } from './WhisperService';
 
 // Fama: só aceita músicas entre as X% mais ouvidas na Deezer do mesmo grupo.
 export const FAME = { any: 1, known: 0.5, hits: 0.2 } as const;
@@ -24,9 +25,19 @@ export class TrackPicker {
       .then((years) => minYear(years));
   }
 
-  /** Refrão para a categoria da letra (o modo por artista já o procura sozinho). */
-  private chorus(track: Track) {
-    return lyrics.chorusLine(track.artists[0], cleanTitle(track.title) || track.title);
+  /**
+   * Verso para a categoria da letra, em segundo plano (o Whisper demora 7–40 s): `track.chorus` fica null
+   * até se saber um verso que não se ouve no excerto. A categoria só pode sair se já estiver pronto.
+   * Se o Whisper não ouvir o suficiente, não há garantia, por isso a música fica sem esta categoria.
+   */
+  private findLyric(track: Track) {
+    track.chorus = null;
+    void (async () => {
+      const lines = await lyrics.lines(track.artists[0], cleanTitle(track.title) || track.title);
+      if (!lines?.length) return;
+      const heard = await whisper.heardWords(track.preview, track.lang ?? languages.detect(track.title) ?? undefined);
+      if (heard) track.chorus = unheardLine(lines, heard);
+    })();
   }
 
   /**
@@ -63,6 +74,12 @@ export class TrackPicker {
    * `isStale` diz se as definições mudaram entretanto.
    */
   async pick(s: Settings, played: Set<string>, skipIds: (string | undefined)[], isStale: () => boolean): Promise<Track> {
+    const track = await this.pickTrack(s, played, skipIds, isStale);
+    this.findLyric(track);
+    return track;
+  }
+
+  private async pickTrack(s: Settings, played: Set<string>, skipIds: (string | undefined)[], isStale: () => boolean): Promise<Track> {
     const exclude = new Set(s.noRepeat ? played : []);
     skipIds.forEach((id) => id && exclude.add(id));
     const blocked = new BlockList(s.blockedArtists);
@@ -78,7 +95,7 @@ export class TrackPicker {
       if (!id) throw new Error('Cola o link de uma playlist da Deezer nas definições.');
       // Sem filtro de fama: a playlist já é a escolha de quem joga.
       const track = await deezer.randomFromPlaylist(id, exclude, blocked);
-      return { ...track, yearPromise: this.resolveYear(track), chorus: await this.chorus(track) };
+      return { ...track, yearPromise: this.resolveYear(track) };
     }
 
     const decades = [...s.decades];
@@ -92,9 +109,9 @@ export class TrackPicker {
       const quick = await deezer.albumYear(track);
       if (quick && quick < earliest) continue;
       if (!(await this.fitsLanguage(track))) continue;
-      const [year, chorus] = await Promise.all([this.resolveYear(track), this.chorus(track)]);
+      const year = await this.resolveYear(track);
       if (year && !inDecades(year, decades)) continue;
-      return { ...track, year, yearPromise: Promise.resolve(year), chorus };
+      return { ...track, year, yearPromise: Promise.resolve(year) };
     }
     throw new Error('Não encontrei músicas destas décadas e línguas. Experimenta juntar mais décadas.');
   }
