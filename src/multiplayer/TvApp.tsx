@@ -15,9 +15,9 @@ import { Progress } from '../components/Progress';
 import { History } from '../components/History';
 import { GlassCard } from '../components/GlassCard';
 import { RESULT_DELAY_MS, type RoundCategory, publicCategory, roundWinners, tally } from './roundCategory';
-import { Leaderboard } from './Leaderboard';
+import { GameOver, Leaderboard } from './Leaderboard';
 import {
-  type Answer, type Player, type Session, awardPoints, createSession, endSession, joinUrl, lockRound, onCommand, resetScores,
+  type Answer, type Player, type Session, awardPoints, createSession, endSession, joinUrl, lockRound, onCommand, resetGame,
   revealRound, setHost, setState, startRound, watchSession,
 } from './session';
 
@@ -140,6 +140,7 @@ export default function TvApp() {
   const resultsRef = useRef(false);
   function reveal() {
     const g = gameRef.current;
+    if (code && sessionRef.current?.state === 'ended') { void setState(code, 'lobby'); return; } // fecha a classificação final
     if (resultsRef.current) {
       resultsRef.current = false;
       setResults(false);
@@ -158,7 +159,12 @@ export default function TvApp() {
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
   useEffect(() => (code ? onCommand(code, (action) => {
-    if (action === 'start') { void resetScores(code); void setState(code, 'playing'); actionsRef.current.next(); }
+    if (action === 'start') {
+      actionsRef.current.newGame();
+      void resetGame(code);
+      void setState(code, 'playing');
+      actionsRef.current.next();
+    } else if (action === 'end') endGame();
     else if (action in actionsRef.current) actionsRef.current[action as 'play' | 'reveal' | 'next' | 'replay']();
   }) : undefined), [code]);
 
@@ -197,11 +203,20 @@ export default function TvApp() {
     void awardPoints(code, roundWinners(prev, s?.answers, s?.votes));
   }
 
+  /** O anfitrião terminou: conta a ronda atual (se já foi revelada) e mostra a classificação final. */
+  function endGame() {
+    if (!code || sessionRef.current?.state !== 'playing') return;
+    gameRef.current.actions.newGame();
+    awardPrevious();
+    void setState(code, 'ended');
+  }
+
   // Nova ronda: a categoria já ficou escolhida antes de o número da ronda subir (useGame).
   useEffect(() => {
     resultsRef.current = false;
     setResults(false);
     awardPrevious();
+    if (!game.round) awarded.current = 0; // jogo novo: as rondas voltam a contar do 1
     if (!code || !game.round) return;
     const cat = game.front && !game.front.rolling ? publicCategory(game.front.cat) : null;
     void startRound(code, { n: game.round, cat, revealed: false });
@@ -228,7 +243,8 @@ export default function TvApp() {
   const pending = new Set(round && awarded.current < round.n ? roundWinners(round, answers, session?.votes) : []);
   const board = players.map(([id, p]) => ({ id, name: p.name, score: (session?.scores?.[id] ?? 0) + (pending.has(id) ? 1 : 0) }));
   const answered = round ? players.filter(([id]) => answers[id]?.round === round.n).length : 0;
-  const lobby = session?.state !== 'playing';
+  const ended = session?.state === 'ended';
+  const lobby = !ended && session?.state !== 'playing';
   const solution: Solution | undefined = game.revealed && game.year !== undefined && game.track && answerText !== '…'
     ? {
       year: game.year, artist: game.track.artists.join(', '), title: game.track.title,
@@ -268,7 +284,8 @@ export default function TvApp() {
             onSound={() => { player.unlock(); setSound(true); }} />
         </div>
       )}
-      {!lobby && results && round && (
+      {ended && <div className="tv-overlay"><GameOver rows={board} /></div>}
+      {!lobby && !ended && results && round && (
         <div className="tv-overlay"><Results players={players} answers={answers} round={round.n} cat={round.cat} solution={solution} votes={session?.votes} /></div>
       )}
     </div>

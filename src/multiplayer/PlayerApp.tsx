@@ -144,12 +144,17 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
     if (view.state !== 'playing') {
       body = (
         <div className="player-lobby">
-          <h1>Estás dentro, {view.players?.[me]?.name ?? name}!</h1>
+          {view.state === 'ended' ? (
+            <>
+              <h1>Fim do jogo!</h1>
+              <p className="big-count">Ficaste em {myRank}.º lugar com {myScore} {myScore === 1 ? 'ponto' : 'pontos'}</p>
+            </>
+          ) : <h1>Estás dentro, {view.players?.[me]?.name ?? name}!</h1>}
           <p className="big-count">{players.length} {players.length === 1 ? 'jogador ligado' : 'jogadores ligados'}</p>
           <ul className="player-names">{players.map(([id, p]) => <li key={id}>{p.name}{id === view.host ? ' · anfitrião' : ''}</li>)}</ul>
           {isHost
-            ? <button type="button" className="btn btn-green" onClick={() => command('start')}>Começar jogo</button>
-            : <p className="hint">À espera que {hostName ?? 'o anfitrião'} comece o jogo.</p>}
+            ? <button type="button" className="btn btn-green" onClick={() => command('start')}>{view.state === 'ended' ? 'Novo jogo' : 'Começar jogo'}</button>
+            : <p className="hint">À espera que {hostName ?? 'o anfitrião'} comece {view.state === 'ended' ? 'um jogo novo' : 'o jogo'}.</p>}
           {isHost && <HostSettings code={code} saved={view.settings} setStatus={setStatus} />}
         </div>
       );
@@ -206,6 +211,8 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
             <button type="button" className="btn btn-outline" onClick={() => command('play')}>▶ Tocar</button>
             <button type="button" className="btn btn-outline" onClick={() => command('reveal')}>Revelar</button>
             <button type="button" className="btn btn-outline" onClick={() => command('next')}>Próxima</button>
+            <button type="button" className="btn btn-outline"
+              onClick={() => { if (confirm('Terminar o jogo e mostrar a classificação final na TV?')) command('end'); }}>Terminar jogo</button>
           </div>
         </>
       );

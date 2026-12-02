@@ -42,7 +42,8 @@ export interface Answer { round: number; text?: string; drawing?: string; choice
 
 export interface Session {
   tv: string;
-  state: 'lobby' | 'playing';
+  /** 'ended': o anfitrião terminou o jogo; a TV mostra a classificação final até carregarem OK. */
+  state: 'lobby' | 'playing' | 'ended';
   host?: string;
   /** Sem listas vazias: o Firebase não as guarda. Ler sempre com loadSettings. */
   settings?: Partial<Settings>;
@@ -55,7 +56,7 @@ export interface Session {
   votes?: Record<string, Record<string, boolean>>;
 }
 
-export type Command = 'start' | 'play' | 'reveal' | 'next' | 'replay';
+export type Command = 'start' | 'play' | 'reveal' | 'next' | 'replay' | 'end';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sem 0/O e 1/I, que se confundem
 export const normalizeCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
@@ -110,8 +111,8 @@ export const setHost = (code: string, host: string | null) => set(at(code, 'host
 export const setState = (code: string, state: Session['state']) => set(at(code, 'state'), state);
 /** Nova ronda: apaga as respostas e os votos da anterior. */
 export const startRound = (code: string, round: RoundInfo) => update(at(code), { round, answers: null, votes: null });
-/** Jogo novo: todos com 0 pontos. */
-export const resetScores = (code: string) => set(at(code, 'scores'), null);
+/** Jogo novo: todos com 0 pontos e sem a ronda do jogo anterior. */
+export const resetGame = (code: string) => update(at(code), { scores: null, round: null, answers: null, votes: null });
 /** Um ponto a cada jogador da lista. */
 export const awardPoints = (code: string, uids: string[]) =>
   uids.length ? update(at(code, 'scores'), Object.fromEntries(uids.map((u) => [u, increment(1)]))) : Promise.resolve();

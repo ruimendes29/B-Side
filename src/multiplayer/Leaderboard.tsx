@@ -1,6 +1,7 @@
 // Classificação na TV (à esquerda): coroa no primeiro lugar e, quando alguém sobe ou desce,
 // a linha desliza para o lugar novo (FLIP) com um "solavanco" e uma cor rápida (verde a subir, vermelho a descer).
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import confetti from 'canvas-confetti';
 
 export interface BoardRow { id: string; name: string; score: number }
 
@@ -52,6 +53,44 @@ export function Leaderboard({ rows }: { rows: BoardRow[] }) {
           </li>
         ))}
       </ol>
+    </section>
+  );
+}
+
+/** Fim do jogo (TV): classificação final e confettis a explodir para o vencedor. Empatados no topo ganham todos. */
+export function GameOver({ rows }: { rows: BoardRow[] }) {
+  const sorted = [...rows].sort((a, b) => b.score - a.score);
+  const top = sorted[0]?.score ?? 0;
+  const winners = top > 0 ? sorted.filter((r) => r.score === top).map((r) => r.name) : [];
+
+  useEffect(() => {
+    if (!winners.length) return;
+    const fire = (x: number, angle: number) =>
+      void confetti({ particleCount: 120, spread: 80, startVelocity: 60, angle, origin: { x, y: .7 }, disableForReducedMotion: true });
+    fire(.5, 90);
+    const timers = [400, 800, 1400].map((ms, i) => window.setTimeout(() => (i % 2 ? fire(.85, 120) : fire(.15, 60)), ms));
+    return () => { timers.forEach(clearTimeout); confetti.reset(); };
+  }, [winners.length]);
+
+  const title = !winners.length ? 'Ninguém pontuou' : winners.length === 1 ? `Ganhou ${winners[0]}!` : `Empate: ${winners.join(' e ')}!`;
+  return (
+    <section className="tv-results tv-gameover" role="dialog" aria-label="Fim do jogo">
+      <p className="tv-gameover-kicker">Fim do jogo</p>
+      <h1>{title}</h1>
+      <ol className="tv-gameover-list">
+        {sorted.map((r, i) => {
+          const place = 1 + sorted.findIndex((o) => o.score === r.score); // empatados no mesmo lugar
+          return (
+            <li key={r.id} className={top > 0 && r.score === top ? 'winner' : undefined} style={{ '--i': i } as React.CSSProperties}>
+              <span className="lb-pos">{place}</span>
+              <span className="lb-name">{r.name}</span>
+              {top > 0 && r.score === top && <span role="img" aria-label="Vencedor">👑</span>}
+              <b className="lb-score">{r.score} {r.score === 1 ? 'ponto' : 'pontos'}</b>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="hint">Carrega OK para fechar · o anfitrião começa um jogo novo no telemóvel</p>
     </section>
   );
 }

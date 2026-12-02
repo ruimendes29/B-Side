@@ -268,6 +268,11 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       else void reveal();
     },
     clearHistory,
+    /** Jogo novo: a contagem das rondas volta ao início (as já tocadas ficam, para não se repetirem). */
+    newGame() {
+      stopClip();
+      setRound(0);
+    },
   };
 
   return { phase, track, revealed, year, round, front, answer, clip, spinning, history, actions };
