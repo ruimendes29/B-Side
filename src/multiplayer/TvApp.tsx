@@ -9,6 +9,7 @@ import { useStatus } from '../hooks/useStatus';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { loadSettings } from '../hooks/useSettings';
 import { player } from '../services/AudioPlayer';
+import { whisper } from '../services/WhisperService';
 import { Card } from '../components/Card';
 import { Controls } from '../components/Controls';
 import { Progress } from '../components/Progress';
@@ -17,7 +18,7 @@ import { GlassCard } from '../components/GlassCard';
 import { RESULT_DELAY_MS, type RoundCategory, choiceOk, publicCategory, roundWinners, tally } from './roundCategory';
 import { GameOver, Leaderboard } from './Leaderboard';
 import {
-  type Answer, type Player, type Session, awardPoints, createSession, endSession, joinUrl, lockRound, onCommand, resetGame,
+  type Answer, type Player, type Session, awardPoints, createSession, endSession, joinUrl, lockRound, onCommand, remoteHeard, resetGame,
   revealRound, setHost, setState, startRound, watchSession,
 } from './session';
 
@@ -140,6 +141,19 @@ export default function TvApp() {
   const [sound, setSound] = useState(false);
   const [results, setResults] = useState(false);
   const [gen, setGen] = useState(0); // sobe quando a sessão acaba, para criar outra
+
+  // A pergunta da letra precisa do Whisper, que na Google TV (TV Bro, sem WebGPU) é lento demais:
+  // quem ouve o excerto é o telemóvel do anfitrião. Fica antes do useGame, que pede a primeira música logo.
+  const codeRef = useRef<string | undefined>(undefined);
+  codeRef.current = code;
+  // Efeito declarado antes do useGame: os efeitos correm por ordem, por isso já vale para a primeira música.
+  useEffect(() => {
+    whisper.useRemote(async (url, lang) => {
+      for (let i = 0; i < 240 && !codeRef.current; i++) await new Promise((r) => setTimeout(r, 500)); // a sessão ainda a nascer
+      return codeRef.current ? remoteHeard(codeRef.current, url, lang) : null;
+    });
+    return () => whisper.useRemote(null);
+  }, []);
 
   const saved = JSON.stringify(session?.settings ?? null);
   const settings = useMemo(() => (session?.settings ? loadSettings(session.settings) : loadSettings()), [saved]); // eslint-disable-line react-hooks/exhaustive-deps

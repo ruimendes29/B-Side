@@ -31,6 +31,12 @@
             "$target": { ".validate": "newData.isBoolean() && $target !== $voter && root.child('sessions/' + $code + '/round/answered/' + $target).exists()" }
           }
         },
+        "heard": {
+          "$job": {
+            ".write": "auth != null && root.child('sessions/' + $code + '/host').val() === auth.uid && root.child('sessions/' + $code + '/lyricJobs/' + $job).exists()",
+            ".validate": "newData.isString() && newData.val().length <= 4000"
+          }
+        },
         "commands": {
           "$id": {
             ".write": "auth != null && !data.exists() && root.child('sessions/' + $code + '/host').val() === auth.uid",

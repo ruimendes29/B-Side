@@ -9,7 +9,7 @@ import {
 import {
   connectDatabaseEmulator, get, getDatabase, increment, onChildAdded, onDisconnect, onValue, push, ref, remove, serverTimestamp, set, update,
 } from 'firebase/database';
-import type { Settings } from '../types';
+import type { LangKey, Settings } from '../types';
 import type { RoundCategory } from './roundCategory';
 import { app, emulator } from './firebaseApp';
 
@@ -56,7 +56,13 @@ export interface Session {
   scores?: Record<string, number>;
   /** votes[quemVota][emQuem] = true (aprova) / false (rejeita), da ronda atual. */
   votes?: Record<string, Record<string, boolean>>;
+  /** Excertos que a TV pede ao telemóvel do anfitrião para ouvir com o Whisper (pergunta da letra). */
+  lyricJobs?: Record<string, LyricJob>;
+  /** heard[pedido] = palavras ouvidas separadas por espaços ('' = não ouviu o suficiente). */
+  heard?: Record<string, string>;
 }
+
+export interface LyricJob { preview: string; lang?: LangKey }
 
 export type Command = 'start' | 'play' | 'reveal' | 'next' | 'replay' | 'end';
 
@@ -121,6 +127,30 @@ export const awardPoints = (code: string, uids: string[]) =>
 export const revealRound = (code: string, patch: Partial<RoundInfo>) => update(at(code, 'round'), patch);
 export const lockRound = (code: string) => update(at(code, 'round'), { locked: true });
 
+/**
+ * Pede ao telemóvel do anfitrião que ouça o excerto e espera pelas palavras (null se não ouvir o suficiente
+ * ou se ninguém responder a tempo). O pedido e a resposta apagam-se no fim.
+ */
+export async function remoteHeard(code: string, preview: string, lang?: LangKey, timeoutMs = 120_000): Promise<Set<string> | null> {
+  const job = push(at(code, 'lyricJobs'));
+  const id = job.key!;
+  await set(job, plain({ preview, lang }));
+  try {
+    return await new Promise((resolve) => {
+      const timer = window.setTimeout(() => { off(); resolve(null); }, timeoutMs);
+      const off = onValue(at(code, `heard/${id}`), (s) => {
+        if (!s.exists()) return;
+        clearTimeout(timer);
+        off();
+        const words = String(s.val()).split(' ').filter(Boolean);
+        resolve(words.length ? new Set(words) : null);
+      });
+    });
+  } finally {
+    void update(at(code), { [`lyricJobs/${id}`]: null, [`heard/${id}`]: null }).catch(() => {});
+  }
+}
+
 // ---------- Telemóvel ----------
 
 export async function joinSession(code: string, name: string) {
@@ -146,11 +176,15 @@ export function watchPlayerView(code: string, cb: (s: Omit<Session, 'answers'> |
   const emit = () => cb(exists ? { ...(view as Session) } : null);
   const subs = [
     onValue(at(code, 'tv'), (s) => { exists = s.exists(); emit(); }),
-    ...(['state', 'host', 'settings', 'players', 'round', 'scores'] as const).map((key) =>
+    ...(['state', 'host', 'settings', 'players', 'round', 'scores', 'lyricJobs'] as const).map((key) =>
       onValue(at(code, key), (s) => { (view as Record<string, unknown>)[key] = s.val() ?? undefined; emit(); })),
   ];
   return () => subs.forEach((off) => off());
 }
+
+/** Anfitrião: as palavras que o Whisper ouviu num excerto pedido pela TV ('' se não ouviu o suficiente). */
+export const sendHeard = (code: string, job: string, words: Set<string> | null) =>
+  set(at(code, `heard/${job}`), words ? [...words].join(' ').slice(0, 4000) : '');
 
 /** Só o anfitrião pode (database.rules.json). */
 export const setSessionSettings = (code: string, settings: Settings) => set(at(code, 'settings'), plain(settings));

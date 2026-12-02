@@ -16,8 +16,9 @@ import { VotePanel } from './VotePanel';
 import { RESULT_DELAY_MS, choiceOk, correctIndex } from './roundCategory';
 import { GearIcon } from '../components/icons';
 import { modals } from '../modals/ModalService';
+import { whisper } from '../services/WhisperService';
 import {
-  type Answer, type Command, type Session, isCode, joinSession, normalizeCode, sendCommand, setSessionSettings, submitAnswer,
+  type Answer, type Command, type Session, isCode, joinSession, normalizeCode, sendCommand, sendHeard, setSessionSettings, submitAnswer,
   watchPlayerView,
 } from './session';
 
@@ -126,6 +127,19 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
     if (lastRank.current && myRank && myRank !== lastRank.current) navigator.vibrate?.(myRank < lastRank.current ? [20, 40, 20] : 80);
     lastRank.current = myRank;
   }, [myRank]);
+  // Anfitrião: ouve com o Whisper os excertos que a TV pede (a TV é fraca demais). Um de cada vez, cada um só uma vez.
+  const isHost = !!me && view?.host === me;
+  const lyricJobs = view?.lyricJobs;
+  const doneJobs = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isHost || !lyricJobs) return;
+    for (const [id, job] of Object.entries(lyricJobs)) {
+      if (doneJobs.current.has(id)) continue;
+      doneJobs.current.add(id);
+      void whisper.heardWords(job.preview, job.lang).then((words) => sendHeard(code, id, words)).catch(() => {});
+    }
+  }, [isHost, lyricJobs, code]);
+
   // Deixou de ser anfitrião ou o jogo acabou: o modal das definições já não faz sentido.
   useEffect(() => { if (!hostPlaying) modals.closeAll(); }, [hostPlaying]);
 

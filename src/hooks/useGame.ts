@@ -20,8 +20,14 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Só estas definições mudam a escolha das músicas; mudar as outras não descarta a próxima. */
 const pickKey = (s: Settings) => JSON.stringify([s.mode, s.decades, s.languages, s.dzPlaylist, s.artists, s.noRepeat, s.blockedArtists, s.fame]);
 
-/** Quanto se espera, no máximo, pela verificação da letra antes de sortear a categoria. */
-const LYRIC_WAIT_MS = 6000;
+/** Durante a ronda anterior, quanto se espera no máximo pela verificação da letra (Whisper) antes de pré-sortear. */
+const LYRIC_PREP_MS = 45_000;
+/** Ao passar à música seguinte, quanto se espera no máximo pela preparação; depois sorteia-se logo. */
+const PREP_WAIT_MS = 4000;
+
+/** Próxima ronda preparada durante a anterior: música, categoria já sorteada e pergunta (com as opções). */
+interface Prepared { track: Track; sideKey: string; cat: Category | null; question: Question | null }
+const sideKeyOf = (s: Settings) => `${s.mode}:${s.side}`;
 
 export function useGame(settings: Settings, setStatus: SetStatus) {
   const [phase, setPhaseState] = useState<Phase>('idle');
@@ -51,7 +57,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     spinId: 0,
     stopTimer: 0,
     gen: 0, // sobe sempre que muda algo que afeta a escolha das músicas
-    next: null as { gen: number; promise: Promise<Track> } | null,
+    next: null as { gen: number; promise: Promise<Track>; prepared: Promise<Prepared> } | null,
     prefetchTimer: 0,
     played: new Set<string>(store.get<string[]>('played', [])),
     recent: [] as { artist: string; lang?: Track['lang'] }[],
@@ -69,10 +75,24 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     return trackPicker.pick(settingsRef.current, r.played, [r.track?.id], () => gen !== r.gen);
   };
 
+  /**
+   * Prepara a ronda seguinte enquanto se joga esta: espera pela verificação da letra e sorteia já a categoria
+   * e as opções (anos, títulos da IA…). O ecrã mostra na mesma a roleta, que para na categoria pré-sorteada.
+   */
+  async function prepare(t: Track): Promise<Prepared> {
+    if (t.lyricCheck) await Promise.race([t.lyricCheck, sleep(LYRIC_PREP_MS)]);
+    const s = settingsRef.current;
+    const cat = sideFor(s.mode, s.side)?.draw(ctx(), t, Math.random, r.recentCats) ?? null;
+    const question = cat ? await Promise.resolve(cat.question(t, ctx())).catch((): Question => ({ ask: cat.ask })) : null;
+    return { track: t, sideKey: sideKeyOf(s), cat, question };
+  }
+
   function prefetch() {
     if (r.next?.gen === r.gen) return;
-    const next = { gen: r.gen, promise: pick() };
+    const promise = pick();
+    const next = { gen: r.gen, promise, prepared: promise.then(prepare) };
     next.promise.catch(() => {});
+    next.prepared.catch(() => {});
     r.next = next;
   }
 
@@ -182,23 +202,25 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     let spin: Promise<boolean> | null = null;
     clearCategory();
 
-    const prefetched = r.next?.gen === r.gen ? r.next.promise : null;
+    const prefetched = r.next?.gen === r.gen ? r.next : null;
     r.next = null;
     clearTimeout(r.prefetchTimer);
     try {
-      let t = prefetched ? await prefetched.catch(() => null) : null;
+      // Normalmente já está pronta (preparou-se durante a ronda anterior); se não, não se espera muito.
+      const prep = prefetched ? await Promise.race([prefetched.prepared.catch(() => null), sleep(PREP_WAIT_MS).then(() => null)]) : null;
+      let t = prep?.track ?? (prefetched ? await prefetched.promise.catch(() => null) : null);
       // Se mudares as definições enquanto procura, recomeça com as definições novas.
       for (let i = 0; !t && i < 5; i++) {
         t = await pick().catch((e) => { if (e instanceof StaleError) return null; throw e; });
       }
       if (!t) throw new Error('As definições mudaram muitas vezes seguidas. Tenta outra vez.');
-      // A letra ainda a ser verificada (Whisper): espera um pouco por ela, senão nunca podia sair num aparelho lento.
-      if (t.lyricCheck) await Promise.race([t.lyricCheck, sleep(LYRIC_WAIT_MS)]);
       // A categoria sorteia-se depois da música, só entre as que ela permite (ex.: a letra precisa de verso).
+      // Pré-sorteada se a preparação acabou e o lado não mudou entretanto; senão, sorteia-se agora.
       if (side) {
-        const c = side.draw(ctx(), t, Math.random, r.recentCats);
+        const ready = prep && prep.track === t && prep.sideKey === sideKeyOf(s) && prep.cat ? prep : null;
+        const c = ready ? ready.cat! : side.draw(ctx(), t, Math.random, r.recentCats);
         if (c) r.recentCats = [c.key, ...r.recentCats].slice(0, 20);
-        if (c) spin = spinCategory(c, side.categories(ctx()), c.question(t, ctx()));
+        if (c) spin = spinCategory(c, side.categories(ctx()), ready?.question ?? c.question(t, ctx()));
       }
       if (spin && !(await spin)) return; // outra ronda começou entretanto
       r.track = t;

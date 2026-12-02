@@ -11,15 +11,24 @@ const LANGUAGE: Record<LangKey, string> = {
 };
 
 type Reply = { id: number; text?: string; error?: string };
+/** Quem ouve em vez deste aparelho (modo TV: o telemóvel do anfitrião). */
+export type RemoteListener = (previewUrl: string, lang?: LangKey) => Promise<Set<string> | null>;
 
 class WhisperService {
   private worker: Worker | null = null;
   private nextId = 0;
   private waiting = new Map<number, (r: Reply) => void>();
   private queue: Promise<unknown> = Promise.resolve();
+  private remote: RemoteListener | null = null;
+
+  /** Modo TV: a TV é fraca (Google TV sem WebGPU), por isso o Whisper corre noutro aparelho. null volta ao local. */
+  useRemote(listener: RemoteListener | null) {
+    this.remote = listener;
+  }
 
   /** Palavras (normalizadas) que se ouvem no excerto, ou null se o Whisper não ouviu o suficiente ou falhou. */
   heardWords(previewUrl: string, lang?: LangKey): Promise<Set<string> | null> {
+    if (this.remote) return this.remote(previewUrl, lang).catch(() => null);
     // Uma transcrição de cada vez: em paralelo ficavam todas mais lentas.
     const job = this.queue.then(() => this.listen(previewUrl, lang && LANGUAGE[lang]));
     this.queue = job.catch(() => {});
