@@ -8,10 +8,15 @@
           ".write": "auth != null && root.child('sessions/' + $code + '/host').val() === auth.uid",
           ".validate": "newData.hasChildren(['mode', 'side'])"
         },
+        "host": {
+          ".write": "auth != null && data.val() === auth.uid && newData.exists()",
+          ".validate": "newData.isString() && newData.parent().child('players/' + newData.val()).exists() && newData.parent().child('players/' + newData.val() + '/offline').val() !== true"
+        },
         "players": {
           "$uid": {
             ".write": "auth != null && auth.uid === $uid && root.child('sessions/' + $code + '/tv').exists()",
-            ".validate": "newData.hasChildren(['name', 'joinedAt']) && newData.child('name').isString() && newData.child('name').val().length > 0 && newData.child('name').val().length <= 24 && newData.child('joinedAt').isNumber()"
+            ".validate": "newData.hasChildren(['name', 'joinedAt']) && newData.child('name').isString() && newData.child('name').val().length > 0 && newData.child('name').val().length <= 24 && newData.child('joinedAt').isNumber()",
+            "offline": { ".validate": "newData.isBoolean()" }
           }
         },
         "answers": {

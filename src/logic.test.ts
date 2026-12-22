@@ -6,9 +6,11 @@ import { BlockList } from './services/BlockList';
 import { chorusFromLyrics, lyricLines, unheardLine } from './services/LyricsService';
 import { cleanDecoys, decoyPrompt } from './services/TitleDecoyService';
 import { ARTIST_SIDES, SIDES } from './categories/sides';
-import {
-  AgeCategory, BeforeAfterCategory, BeforeYearCategory, ExactYearCategory, HalfDecadeCategory, PopularityCategory, YearWindowCategory, pivotYear,
-} from './categories/Category';
+import { AgeCategory, ClosestYearCategory, ExactYearCategory, HitPodiumCategory, PopularityCategory, TimeCapsuleCategory } from './categories/Category';
+import { EVENTS } from './categories/events';
+import { shuffle } from './lib/util';
+import { streamsIn } from './services/SpotifyStreamsService';
+import { nextHost, sortPlayers } from './multiplayer/players';
 
 const track = (over: Partial<Track> = {}): Track => ({
   id: 'dz1', deezerId: 1, title: 'Song', artists: ['Artist'], year: 1987, yearPromise: Promise.resolve(1987), preview: '', ...over,
@@ -50,19 +52,13 @@ describe('BlockList', () => {
 });
 
 describe('categories', () => {
-  it('answers year categories', () => {
-    expect(new YearWindowCategory(3, 'purple').answer(track())).toBe('Vale de 1984 a 1990');
-    expect(new HalfDecadeCategory('blue').answer(track({ year: 2004 }))).toBe('Início dos anos 2000');
-    expect(new HalfDecadeCategory('blue').answer(track())).toBe('Fim dos anos 80');
-    expect(new HalfDecadeCategory('blue').answer(track({ year: null }))).toBe('Ano desconhecido');
-  });
   it('draws only categories the track supports in artist mode', () => {
-    const facts = { source: 'A', albumName: 'X', albumOrder: 1, studioTitles: ['X'], pivot: 1987, born: null, group: null, rival: null };
+    const facts = { source: 'A', albumName: 'X', albumOrder: 1, studioTitles: ['X'], born: null, group: null, rival: null };
     const t = track({ facts, chorus: null });
     const ctx = { artistNames: ['A'], decades: [] };
     const keys = new Set(Array.from({ length: 50 }, () => ARTIST_SIDES.beginner.draw(ctx, t)!.key));
-    expect([...keys].sort()).toEqual(['near3']);
-    expect(SIDES.beginner.categories(ctx)).toHaveLength(5);
+    expect([...keys].sort()).toEqual(['capsule3', 'closest']);
+    expect(SIDES.beginner.categories(ctx)).toHaveLength(6);
   });
   it('keeps the same question per colour, tighter on side B', () => {
     for (const sides of [SIDES, ARTIST_SIDES]) {
@@ -72,61 +68,48 @@ describe('categories', () => {
     }
   });
   it('asks the artist age and compares popularity', () => {
-    const facts = { source: 'Xutos', albumName: 'X', albumOrder: 1, studioTitles: ['X'], pivot: 1987, born: 1978, group: true, rival: { title: 'Contentores', rank: 500 } };
+    const facts = { source: 'Xutos', albumName: 'X', albumOrder: 1, studioTitles: ['X'], born: 1978, group: true, rival: { title: 'Contentores', rank: 500 } };
     const t = track({ facts, rank: 900 });
     const age = new AgeCategory(2, 'orange');
     expect(age.question(t).ask).toBe('Há quantos anos existiam os Xutos quando saiu? Vale ±2.');
     expect(age.answer(t)).toBe('9 anos (desde 1978)');
     expect(age.isAvailable(track({ facts: { ...facts, born: null } }))).toBe(false);
-    const pop = new PopularityCategory('blue');
-    expect(pop.question(t).ask).toBe('É mais ou menos famosa do que «Contentores»?');
-    expect(pop.answer(t)).toBe('Mais famosa');
+    const pop = new PopularityCategory('red');
+    expect(pop.question(t).ask).toBe('Ultimamente, na Deezer, é mais ou menos ouvida do que «Contentores»?');
+    expect(pop.answer(t)).toBe('Mais ouvida');
     expect(pop.question(t).options).toContain(pop.answer(t));
     expect(pop.isAvailable(track({ facts: { ...facts, rival: null }, rank: 900 }))).toBe(false);
-  });
-  it('splits the chosen decades for "before"', () => {
-    expect(pivotYear([1970, 1980, 1990, 2000, 2010])).toBe(2000);
-    expect(pivotYear([1990, 1980])).toBe(1990);
-    expect(pivotYear([1980])).toBe(1985);
-    expect(pivotYear([])).toBe(2000);
-    const before = new BeforeYearCategory('yellow');
-    const ctx = { artistNames: [], decades: [1980, 1990] };
-    expect(before.question(track(), ctx).ask).toBe('Saiu antes de 1990?');
-    expect(before.answer(track({ year: 1992 }), ctx)).toBe('Não, 1990 ou depois');
-    expect(before.question(track(), ctx).options).toEqual(['Sim, antes de 1990', 'Não, 1990 ou depois']);
+    // Com os totais do Spotify das duas, vale o Spotify, mesmo que a Deezer diga o contrário.
+    const s = track({ facts: { ...facts, rival: { title: 'Contentores', rank: 500, streams: 20_000_000 } }, rank: 900, streams: 5_000_000 });
+    expect(pop.question(s).ask).toBe('No Spotify, desde sempre, é mais ou menos ouvida do que «Contentores»?');
+    expect(pop.answer(s)).toBe('Menos ouvida (5 milhões contra 20 milhões)');
+    expect(pop.correctOption(s, pop.question(s).options!, pop.answer(s))).toBe(1);
   });
   it('answers fixed-choice questions with one of the options (taps or wheel, no whiteboard)', async () => {
-    const half = new HalfDecadeCategory('blue');
-    const near = new YearWindowCategory(4, 'yellow');
+    const near = new ClosestYearCategory('yellow');
     const exact = new ExactYearCategory('yellow');
     for (const [year, decades] of [[1987, [1980, 1990]], [2004, []], [1951, [1950]], [2024, [2020]], [1942, [1950]]] as const) {
       const t = track({ year, yearPromise: Promise.resolve(year) });
       const ctx = { artistNames: [], decades: [...decades] };
-      const q = await half.question(t, ctx);
-      expect(q.picker).toEqual({ tolerance: 0 });
-      expect(q.options).toContain(half.answer(t));
       for (const c of [near, exact]) {
         const y = await c.question(t, ctx);
         expect(c.correctOption(t, y.options!)).toBeGreaterThanOrEqual(0);
         if (decades.length && year >= decades[0]) expect(y.options![0]).toBe(String(decades[0])); // só os anos das décadas
       }
     }
-    const aged = track({ facts: { source: 'A', albumName: 'X', albumOrder: 1, studioTitles: ['X'], pivot: 1987, born: 1960, group: false, rival: null } });
+    const aged = track({ facts: { source: 'A', albumName: 'X', albumOrder: 1, studioTitles: ['X'], born: 1960, group: false, rival: null } });
     const age = new AgeCategory(2, 'orange');
     const aq = age.question(aged);
     expect(aq.options![age.correctOption(aged, aq.options!)]).toBe('27');
-    const facts = { source: 'A', albumName: 'X', albumOrder: 1, studioTitles: ['X', 'Y'], pivot: 1987, born: null, group: null, rival: null };
-    const ba = new BeforeAfterCategory('blue');
-    for (const year of [1980, 1987, 1990]) expect(ba.question(track({ facts, year })).options).toContain(ba.answer(track({ facts, year })));
   });
   it('offers "Quem canta?" on side A', async () => {
     const h = (artist: string, lang: 'pt' | 'en' = 'pt') => ({ artist, lang });
     const choice = SIDES.beginner.categories({ artistNames: [], decades: [1980] }).find((c) => c.key === 'artist_choice')!;
     const t = track({ artists: ['Xutos & Pontapés'], lang: 'pt' });
     // Só um artista diferente na mesma língua (o dueto com o próprio e o inglês não contam): não serve.
-    const few = { artistNames: [], decades: [1980], pastArtists: [h('Rui Veloso'), h('Xutos & Pontapés'), h('Madonna', 'en')] };
+    const few = { artistNames: [], decades: [1980], past: [h('Rui Veloso'), h('Xutos & Pontapés'), h('Madonna', 'en')] };
     expect(choice.isAvailable(t, few)).toBe(false);
-    const ok = { ...few, pastArtists: [...few.pastArtists, h('GNR'), h('GNR')] };
+    const ok = { ...few, past: [...few.past, h('GNR'), h('GNR')] };
     const q = await choice.question(t, ok);
     expect([...q.options!].sort()).toEqual(['GNR', 'Rui Veloso', 'Xutos & Pontapés']);
     expect(choice.answer(t, ok)).toBe('Xutos & Pontapés');
@@ -134,12 +117,94 @@ describe('categories', () => {
   it('draws lyrics twice as often as the others', async () => {
     const chorus = { shown: 'a b', hidden: ['c', 'd'] };
     const ctx = { artistNames: [], decades: [] };
-    // 5 categorias, a letra com peso 2: total 6; rng 0.99 cai na letra (última).
+    // Sem músicas anteriores não há pódio: 5 categorias, a letra (última) com peso 2, total 6.
     expect(SIDES.expert.draw(ctx, track({ chorus }), () => 0.99)!.key).toBe('chorus');
     expect(SIDES.expert.draw(ctx, track({ chorus }), () => 4.5 / 6)!.key).toBe('chorus');
     expect(SIDES.expert.draw(ctx, track({ chorus: null }), () => 0.99)!.key).not.toBe('chorus');
     const q = await SIDES.expert.categories(ctx).find((c) => c.key === 'chorus')!.question(track({ chorus }), ctx);
     expect(q.lyric).toEqual(chorus);
+  });
+});
+
+describe('new categories', () => {
+  const ctx = { artistNames: [], decades: [] };
+  it('asks what happened in the year of the song, with one right option', () => {
+    const a = new TimeCapsuleCategory(3, 8, Infinity, 'blue');
+    const b = new TimeCapsuleCategory(4, 2, 8, 'blue');
+    const yearOf = (e: string) => Number(Object.keys(EVENTS).find((y) => EVENTS[Number(y)].includes(e)));
+    for (const year of Object.keys(EVENTS).map(Number)) {
+      const t = track({ year, deezerId: year * 7 });
+      for (const [c, n] of [[a, 3], [b, 4]] as const) {
+        expect(c.isAvailable(t, ctx)).toBe(true);
+        const { options } = c.question(t, ctx);
+        expect(new Set(options).size).toBe(n);
+        expect(options.filter((o) => yearOf(o) === year)).toEqual([c.answer(t)]);
+      }
+      // Só uma década escolhida: as opções são todas dessa década.
+      const decade = Math.floor(year / 10) * 10;
+      for (const o of b.question(t, { ...ctx, decades: [decade] }).options) expect(Math.floor(yearOf(o) / 10) * 10).toBe(decade);
+    }
+    expect(a.isAvailable(track({ year: null }), ctx)).toBe(false);
+    expect(new Set(Object.values(EVENTS).flat()).size).toBe(Object.values(EVENTS).flat().length);
+  });
+  it('compares popularity with songs already played, and keeps the rivals until the answer', () => {
+    const podium = new HitPodiumCategory('red');
+    const song = (title: string, rank: number, lang: 'pt' | 'en' = 'pt') => ({ title, artist: 'X', rank, lang });
+    const t = track({ rank: 500, lang: 'pt' });
+    expect(podium.isAvailable(t, { ...ctx, past: [song('A', 900), song('B', 510), song('C', 100, 'en')] })).toBe(false); // empate técnico e outra língua
+    const q = podium.question(t, { ...ctx, past: [song('A', 900), song('D', 100)] });
+    expect(q.ask).toContain('«A»');
+    expect(podium.answer(t, { ...ctx, past: [song('Z', 1), song('Y', 2)] })).toBe(q.options![1]);
+    // O total do Spotify que chega depois da pergunta não muda a resposta.
+    t.streams = 1;
+    expect(podium.answer(t, ctx)).toBe(q.options![1]);
+  });
+  it('uses all-time Spotify totals only when every song has one', () => {
+    const podium = new HitPodiumCategory('red');
+    const past = [{ title: 'A', artist: 'X', rank: 900, streams: 1_500_000_000 }, { title: 'B', artist: 'X', rank: 100 }, { title: 'C', artist: 'X', rank: 300, streams: 40_000_000 }];
+    const t = track({ rank: 950, streams: 2_000_000 });
+    const q = podium.question(t, { ...ctx, past });
+    expect(q.ask).toMatch(/^No Spotify, desde sempre,.*«A».*«C»/);
+    const answer = podium.answer(t, ctx);
+    expect(answer).toBe('3.º: a menos ouvida (2 milhões contra 1,5 mil milhões contra 40 milhões)');
+    expect(podium.correctOption(t, q.options!, answer)).toBe(2);
+    expect(podium.question(track({ rank: 950, streams: 2_000_000 }), { ...ctx, past: past.slice(0, 2) }).ask).toMatch(/^Ultimamente, na Deezer,/);
+  });
+  it('finds a song in the Spotify totals across editions', () => {
+    const of = streamsIn([['99 Luftballons - Remastered 2024', 684], ['99 Luftballons', 12], ['Hello - Live', 9], ['*Tusa (feat. Nicki Minaj)', 5], ['!!!', 3]]);
+    expect(of('99 Luftballons')).toBe(684);
+    expect(of('Tusa')).toBe(5);
+    expect(of('Hello')).toBeUndefined();
+    expect(of('???')).toBeUndefined();
+  });
+  it('gives the point only to the closest year', async () => {
+    const { roundWinners } = await import('./multiplayer/roundCategory');
+    const options = Array.from({ length: 40 }, (_, i) => String(1980 + i));
+    const round = { revealed: true, n: 1, correct: 10, cat: { name: 'n', color: 'c', ask: 'a', options, picker: { tolerance: 10, closest: true } } };
+    const a = (choice: number) => ({ round: 1, choice });
+    expect(roundWinners(round, { a: a(7), b: a(13), c: a(5) }).sort()).toEqual(['a', 'b']);
+    expect(roundWinners(round, { a: a(25) })).toEqual([]);
+    expect(roundWinners(round, {})).toEqual([]);
+  });
+  it('shuffles fairly', () => {
+    let first = 0;
+    for (let i = 0; i < 6000; i++) if (shuffle(['x', 'y', 'z'])[0] === 'x') first++;
+    expect(first / 6000).toBeGreaterThan(0.29);
+    expect(first / 6000).toBeLessThan(0.38);
+  });
+});
+
+describe('host', () => {
+  const p = (joinedAt: number, offline?: boolean) => ({ name: `p${joinedAt}`, joinedAt, ...(offline ? { offline } : {}) });
+  it('stays with a connected host and moves only to someone connected', () => {
+    const list = (ps: Record<string, ReturnType<typeof p>>) => sortPlayers(ps);
+    expect(nextHost(list({ b: p(2), a: p(1) }))).toEqual({ id: 'a', now: true });
+    expect(nextHost(list({ a: p(1), b: p(2) }), 'b')).toBeNull();
+    expect(nextHost(list({ a: p(1, true), b: p(2, true), c: p(3) }), 'a')).toEqual({ id: 'c', now: false }); // desligou-se: espera
+    expect(nextHost(list({ a: p(1, true), b: p(2, true) }), 'a')).toBeNull(); // ninguém para o substituir
+    expect(nextHost(list({ b: p(2) }), 'a')).toEqual({ id: 'b', now: true }); // saiu
+    expect(nextHost([], 'a')).toEqual({ id: null, now: true });
+    expect(nextHost([], null)).toBeNull();
   });
 });
 

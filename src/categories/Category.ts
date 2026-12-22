@@ -1,25 +1,30 @@
 // Categorias: antes de cada música sorteia-se uma.
 // Cada categoria sabe a pergunta, a cor, se a música tem dados para ela e a resposta certa.
-import type { ArtistFacts, Chorus, LangKey, Track } from '../types';
+import type { ArtistFacts, Chorus, LangKey, Plays, Track } from '../types';
 import { normalize, shuffle } from '../lib/util';
 import { type CategoryTone, toneVar } from '../theme/colors';
 import { titleDecoys } from '../services/TitleDecoyService';
+import { EVENTS } from './events';
+
+export interface PastSong extends Plays { artist: string; lang?: LangKey; title?: string }
 
 export interface CategoryContext {
   /** Nomes dos artistas escolhidos (modo por artista). */
   artistNames: string[];
   /** Décadas escolhidas (modo por década); vazio nos outros modos. */
   decades: number[];
-  /** Artistas das músicas já tocadas (as mais recentes primeiro), para opções erradas. */
-  pastArtists?: { artist: string; lang?: LangKey }[];
+  /** Músicas já tocadas (as mais recentes primeiro): dão opções erradas e adversárias para os duelos. */
+  past?: PastSong[];
 }
 
 /**
  * Pergunta na frente da carta; `options` e `lyric` aparecem por baixo da carta, no cartão de vidro.
  * Com `picker`, as opções são muitas (anos, idades): no telemóvel escolhe-se num <select> nativo (a roda do iOS)
- * e não aparecem na carta. Vale a certa ou até `tolerance` opções ao lado (ex.: ±4 anos).
+ * e não aparecem na carta. Vale a certa ou até `tolerance` opções ao lado (ex.: idade ±5);
+ * com `closest`, dentro dessa distância só ganha quem ficar mais perto (empatados ganham todos).
  */
-export interface Question { ask: string; options?: string[]; lyric?: Chorus; picker?: { tolerance: number } }
+export interface Picker { tolerance: number; closest?: boolean }
+export interface Question { ask: string; options?: string[]; lyric?: Chorus; picker?: Picker }
 
 export abstract class Category {
   constructor(
@@ -78,68 +83,141 @@ abstract class YearCategory extends Category {
   protected abstract answerFor(year: number, ctx?: CategoryContext): string;
 }
 
-/** Ano numa roda de anos; vale ±range. */
+/** Ano numa roda de anos. */
 abstract class YearPickerCategory extends YearCategory {
-  protected tolerance = 0;
+  protected picker: Picker = { tolerance: 0 };
   async question(t: Track, ctx: CategoryContext) {
-    return { ask: this.ask, options: yearOptions(ctx, await t.yearPromise), picker: { tolerance: this.tolerance } };
+    return { ask: this.ask, options: yearOptions(ctx, await t.yearPromise), picker: this.picker };
   }
   correctOption(t: Track, options: string[]) { return t.year ? options.indexOf(String(t.year)) : -1; }
 }
 
-export class YearWindowCategory extends YearPickerCategory {
-  constructor(readonly range: number, color: CategoryTone) {
-    super(
-      `near${range}`,
-      `${range} ano${range > 1 ? 's' : ''} para cima ou para baixo`,
-      range > 1 ? `Escolhe o ano. Vale se errares por ${range} anos ou menos.` : 'Escolhe o ano. Vale se errares por 1 ano.',
-      color,
-    );
-    this.tolerance = range;
+/** Todos arriscam um ano e ganha o palpite mais próximo, se não falhar por mais de MAX_MISS anos. */
+export class ClosestYearCategory extends YearPickerCategory {
+  static readonly MAX_MISS = 10;
+  protected override picker = { tolerance: ClosestYearCategory.MAX_MISS, closest: true };
+  constructor(color: CategoryTone) {
+    super('closest', 'O mais perto ganha', 'Em que ano saiu? Ganha quem ficar mais perto.', color);
   }
-  protected answerFor(y: number) { return `Vale de ${y - this.range} a ${y + this.range}`; }
-}
-
-/** Ano que divide as décadas escolhidas ao meio (ex.: 80+90 -> 1990; só os 80 -> 1985). Sem décadas: 2000. */
-export function pivotYear(decades: number[]) {
-  const ds = [...decades].sort((a, b) => a - b);
-  if (!ds.length) return 2000;
-  return ds.length === 1 ? ds[0] + 5 : ds[Math.ceil(ds.length / 2)];
-}
-
-// A chave continua 'before2000' por causa do histórico guardado.
-export class BeforeYearCategory extends YearCategory {
-  constructor(color: CategoryTone) { super('before2000', 'Antes de…?', 'Saiu antes do ano da carta? Sim ou não.', color); }
-  question(_t: Track, ctx: CategoryContext) {
-    const p = pivotYear(ctx.decades);
-    return { ask: `Saiu antes de ${p}?`, options: [`Sim, antes de ${p}`, `Não, ${p} ou depois`] };
-  }
-  protected answerFor(y: number, ctx?: CategoryContext) {
-    const p = pivotYear(ctx?.decades ?? []);
-    return y < p ? `Sim, antes de ${p}` : `Não, ${p} ou depois`;
-  }
-}
-
-/** Metade de década, contada em blocos de 5 anos (1985 -> 397): "Fim dos anos 80". */
-export function halfDecadeLabel(half: number) {
-  const d = Math.floor(half / 2) * 10;
-  return `${half % 2 ? 'Fim' : 'Início'} dos anos ${d < 2000 ? String(d).slice(2) : d}`;
-}
-
-/** Década e metade (ex.: "fim dos anos 80"): a versão mais apertada de "Antes de…?". Escolhe-se numa roda. */
-export class HalfDecadeCategory extends YearCategory {
-  constructor(color: CategoryTone) { super('half_decade', 'Início ou fim da década', 'Em que década saiu, e foi no início (0–4) ou no fim (5–9)?', color); }
-  async question(t: Track, ctx: CategoryContext) {
-    // As metades dos anos possíveis (yearOptions), pelo ano que a carta mostra ao revelar.
-    const halves = new Set(yearOptions(ctx, await t.yearPromise).map((y) => Math.floor(Number(y) / 5)));
-    return { ask: this.ask, options: [...halves].map(halfDecadeLabel), picker: { tolerance: 0 } };
-  }
-  protected answerFor(y: number) { return halfDecadeLabel(Math.floor(y / 5)); }
+  protected answerFor(y: number) { return String(y); }
 }
 
 export class ExactYearCategory extends YearPickerCategory {
   constructor(color: CategoryTone) { super('exact', 'Ano exato', 'Escolhe o ano. Só vale o ano certo.', color); }
   protected answerFor(y: number) { return String(y); }
+}
+
+// ---------- Cápsula do tempo ----------
+
+/** O acontecimento do ano da música: sempre o mesmo para a mesma música. */
+const eventOf = (year: number, t: Track) => EVENTS[year][t.deezerId % EVENTS[year].length];
+
+/** O que aconteceu no ano em que a música saiu? No lado A os acontecimentos são de épocas afastadas; no B, de anos próximos. */
+export class TimeCapsuleCategory extends Category {
+  /** `gap`: anos entre acontecimentos (menos, se as décadas escolhidas não derem); `reach`: distância máxima à música. */
+  constructor(private readonly count: number, private readonly gap: number, private readonly reach: number, color: CategoryTone) {
+    super(`capsule${count}`, 'Cápsula do tempo', 'O que aconteceu no ano em que esta música saiu?', color);
+  }
+
+  /** Anos das opções: o da música e outros das décadas em jogo (os de fora denunciavam a resposta). */
+  private years(year: number, ctx: CategoryContext, rng: () => number) {
+    const others = Object.keys(EVENTS).map(Number)
+      .filter((y) => Math.abs(y - year) <= this.reach && (!ctx.decades.length || ctx.decades.includes(Math.floor(y / 10) * 10)));
+    for (let gap = this.gap; gap > 0; gap--) {
+      const out = [year];
+      for (const y of shuffle(others, rng)) {
+        if (out.length < this.count && out.every((o) => Math.abs(o - y) >= gap)) out.push(y);
+      }
+      if (out.length === this.count) return out;
+    }
+    return null;
+  }
+
+  isAvailable(t: Track, ctx: CategoryContext) { return Boolean(t.year && EVENTS[t.year] && this.years(t.year, ctx, Math.random)); }
+  question(t: Track, ctx: CategoryContext, rng: () => number = Math.random) {
+    const years = this.years(t.year!, ctx, rng)!;
+    return { ask: this.ask, options: shuffle(years.map((y) => eventOf(y, t)), rng) };
+  }
+  answer(t: Track) { return t.year && EVENTS[t.year] ? eventOf(t.year, t) : 'Ano desconhecido'; }
+}
+
+// ---------- Duelos (audições) ----------
+// A pergunta diz sempre a fonte e o período. Primeiro o total de sempre no Spotify, que é um número concreto.
+// Se faltar a alguma das músicas, o rank da Deezer: mede audições recentes (em dezembro as de Natal passam à
+// frente de tudo) e a Deezer não publica o período exato, por isso diz "ultimamente" e não "no último ano".
+
+interface Source { key: keyof Plays; intro: string }
+const SOURCES: Source[] = [
+  { key: 'streams', intro: 'No Spotify, desde sempre,' },
+  { key: 'rank', intro: 'Ultimamente, na Deezer,' },
+];
+const HOW = 'Conta o total de sempre no Spotify; sem esse número, o que se ouve ultimamente na Deezer. A pergunta diz qual.';
+const MORE = 'Mais ouvida';
+const LESS = 'Menos ouvida';
+
+/** Diferença de pelo menos 5%: menos do que isso é empate técnico. */
+const clear = (a: number, b: number) => Math.abs(a - b) >= 0.05 * Math.max(a, b);
+const compact = new Intl.NumberFormat('pt-PT', { notation: 'compact', compactDisplay: 'long', maximumSignificantDigits: 3 });
+/** Os números para a carta revelada; o rank da Deezer não é um número de audições, por isso não se mostra. */
+const totals = (key: keyof Plays, songs: Plays[]) => (key === 'streams' ? ` (${songs.map((s) => compact.format(s.streams!)).join(' contra ')})` : '');
+
+type Rival = Plays & { title: string; artist: string };
+
+/** Compara a música com outras já tocadas nesta partida, na mesma língua (o inglês ganhava sempre) e sem empates técnicos. */
+abstract class HitCategory extends Category {
+  protected abstract readonly rivals: number;
+  // As adversárias ficam escolhidas na pergunta: quando se pede a resposta já há outras músicas tocadas.
+  private readonly chosen = new WeakMap<Track, { source: Source; rivals: Rival[] }>();
+
+  protected match(t: Track, ctx: CategoryContext) {
+    const saved = this.chosen.get(t);
+    if (saved) return saved;
+    for (const source of SOURCES) {
+      const { key } = source;
+      const mine = t[key];
+      if (!mine) continue;
+      const rivals: Rival[] = [];
+      for (const { title, artist, lang, ...plays } of ctx.past ?? []) {
+        if (rivals.length === this.rivals) break;
+        const n = plays[key];
+        if (title && n && lang === t.lang && [mine, ...rivals.map((r) => r[key]!)].every((x) => clear(x, n))) rivals.push({ title, artist, ...plays });
+      }
+      if (rivals.length === this.rivals) return { source, rivals };
+    }
+    return null;
+  }
+
+  isAvailable(t: Track, ctx: CategoryContext) { return this.match(t, ctx) !== null; }
+  question(t: Track, ctx: CategoryContext): Question {
+    const match = this.match(t, ctx)!;
+    this.chosen.set(t, match);
+    return this.versus(match.source.intro, match.rivals.map((r) => `«${r.title}» (${r.artist})`));
+  }
+  answer(t: Track, ctx: CategoryContext) {
+    const { source: { key }, rivals } = this.match(t, ctx)!;
+    return this.place(rivals.filter((r) => r[key]! > t[key]!).length) + totals(key, [t, ...rivals]);
+  }
+  // A resposta traz os números a seguir à opção.
+  override correctOption(_t: Track, options: string[], answer: string) { return options.findIndex((o) => answer.startsWith(o)); }
+
+  protected abstract versus(intro: string, names: string[]): Question;
+  /** Opção certa quando `above` adversárias são mais ouvidas. */
+  protected abstract place(above: number): string;
+}
+
+export class HitDuelCategory extends HitCategory {
+  protected readonly rivals = 1;
+  constructor(color: CategoryTone) { super('duel', 'Duelo de êxitos', `É mais ou menos ouvida do que uma música que já tocou? ${HOW}`, color); }
+  protected versus(intro: string, [rival]: string[]) { return { ask: `${intro} é mais ou menos ouvida do que ${rival}?`, options: [MORE, LESS] }; }
+  protected place(above: number) { return above ? LESS : MORE; }
+}
+
+export class HitPodiumCategory extends HitCategory {
+  protected readonly rivals = 2;
+  private readonly places = ['1.º: a mais ouvida', '2.º: fica no meio', '3.º: a menos ouvida'];
+  constructor(color: CategoryTone) { super('podium', 'Pódio de êxitos', `Entre três músicas, em que lugar fica esta nas mais ouvidas? ${HOW}`, color); }
+  protected versus(intro: string, [a, b]: string[]) { return { ask: `${intro} em que lugar fica entre as mais ouvidas, contra ${a} e ${b}?`, options: this.places }; }
+  protected place(above: number) { return this.places[above]; }
 }
 
 // ---------- Letra ----------
@@ -183,7 +261,7 @@ export class ArtistChoiceCategory extends Category {
   private others(t: Track, ctx: CategoryContext) {
     const own = normalize(t.artists[0] || '');
     const seen = new Set<string>();
-    return (ctx.pastArtists ?? []).slice(0, 100)
+    return (ctx.past ?? []).slice(0, 100)
       .filter((h) => !t.lang || h.lang === t.lang) // outra língua denunciava a resposta
       .map((h) => h.artist)
       .filter((a) => {
@@ -217,20 +295,6 @@ abstract class ArtistCategory extends Category {
     return t.facts;
   }
   isAvailable(t: Track, _ctx: CategoryContext) { return Boolean(t.facts); }
-}
-
-export class BeforeAfterCategory extends ArtistCategory {
-  constructor(color: CategoryTone) { super('before_after', 'Antes ou depois de…', 'Foi lançada antes ou depois de uma data?', color); }
-  isAvailable(t: Track) { return Boolean(t.facts && t.facts.studioTitles.length >= 2); }
-  private options = (pivot: number) => [`Antes de ${pivot}`, `Em ${pivot}`, `Depois de ${pivot}`];
-  question(t: Track) {
-    return t.facts ? { ask: `Foi lançada antes ou depois de ${t.facts.pivot}?`, options: this.options(t.facts.pivot) } : { ask: this.ask };
-  }
-  answer(t: Track) {
-    const { pivot } = this.facts(t);
-    const [before, same, after] = this.options(pivot);
-    return t.year === pivot ? same : t.year! < pivot ? before : after;
-  }
 }
 
 export class AlbumNameCategory extends ArtistCategory {
@@ -277,14 +341,26 @@ export class AgeCategory extends ArtistCategory {
   }
 }
 
-/** Mais ou menos famosa do que outra música do artista (popularidade da Deezer). */
+/** Mais ou menos ouvida do que outra música do mesmo artista. */
 export class PopularityCategory extends ArtistCategory {
-  constructor(color: CategoryTone) { super('popularity', 'Mais ou menos famosa?', 'É mais ou menos famosa do que outra música do artista?', color); }
-  isAvailable(t: Track) { return Boolean(t.facts?.rival && t.rank); }
-  question(t: Track) {
-    return t.facts?.rival
-      ? { ask: `É mais ou menos famosa do que «${t.facts.rival.title}»?`, options: ['Mais famosa', 'Menos famosa'] }
-      : { ask: this.ask };
+  constructor(color: CategoryTone) { super('popularity', 'Mais ou menos ouvida?', `É mais ou menos ouvida do que outra música do artista? ${HOW}`, color); }
+  // A fonte fica escolhida na pergunta: o total do Spotify pode chegar depois.
+  private readonly chosen = new WeakMap<Track, Source>();
+  private source(t: Track) {
+    const rival = t.facts?.rival;
+    return this.chosen.get(t) ?? SOURCES.find(({ key }) => rival?.[key] && t[key] && clear(t[key]!, rival[key]!));
   }
-  answer(t: Track) { return t.rank! > this.facts(t).rival!.rank ? 'Mais famosa' : 'Menos famosa'; }
+  isAvailable(t: Track) { return Boolean(this.source(t)); }
+  question(t: Track) {
+    const source = this.source(t);
+    if (!source) return { ask: this.ask };
+    this.chosen.set(t, source);
+    return { ask: `${source.intro} é mais ou menos ouvida do que «${this.facts(t).rival!.title}»?`, options: [MORE, LESS] };
+  }
+  answer(t: Track) {
+    const { key } = this.source(t)!;
+    const rival = this.facts(t).rival!;
+    return (t[key]! > rival[key]! ? MORE : LESS) + totals(key, [t, rival]);
+  }
+  override correctOption(_t: Track, options: string[], answer: string) { return options.findIndex((o) => answer.startsWith(o)); }
 }

@@ -13,8 +13,6 @@ interface ArtistIndex {
   studio: StudioAlbum[];
   byId: Map<string, StudioAlbum>;
   tracks: DzTrack[];
-  /** Mediana dos anos dos álbuns: a data de "antes ou depois de…". */
-  pivot: number;
   /** Ano de nascimento (ou de fundação) e se é um grupo, para a idade. */
   born: number | null;
   group: boolean | null;
@@ -42,12 +40,10 @@ export class ArtistModeService {
     if (!mb) throw new Error(`Não encontrei a discografia de ${artist.name} no MusicBrainz.`);
     const studio = await musicBrainz.studioAlbums(mb.id);
     if (!studio.length) throw new Error(`O MusicBrainz não tem álbuns de estúdio de ${artist.name}.`);
-    const years = studio.map((a) => a.year).sort((a, b) => a - b);
     return {
       studio,
       byId: new Map(studio.map((a) => [a.id, a])),
       tracks: top.filter((t) => deezer.isUsable(t, NO_BLOCKS)),
-      pivot: years[Math.floor(years.length / 2)],
       born: mb.born,
       group: isGroupType(mb.type),
     };
@@ -88,7 +84,7 @@ export class ArtistModeService {
   }
 
   private toTrack(t: DzTrack, src: ArtistRef, idx: ArtistIndex, album: StudioAlbum): Track {
-    // Outra música do mesmo artista, para "mais ou menos famosa?" (com popularidade diferente).
+    // Outra música do mesmo artista, para "mais ou menos ouvida?" (com popularidade diferente).
     const others = idx.tracks.filter((o) => o.id !== t.id && o.rank && t.rank && o.rank !== t.rank
       && cleanTitle(o.title) !== cleanTitle(t.title));
     const rival = others.length ? pick(others) : null;
@@ -103,7 +99,6 @@ export class ArtistModeService {
         albumName: album.title,
         albumOrder: album.order,
         studioTitles: idx.studio.map((a) => a.title),
-        pivot: idx.pivot,
         born: idx.born,
         group: idx.group,
         rival: rival && { title: cleanTitle(rival.title) || rival.title, rank: rival.rank! },

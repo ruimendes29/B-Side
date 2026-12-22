@@ -13,13 +13,15 @@ import { LanguagesPanel } from '../components/settings/LanguagesPanel';
 import { ClipPanel } from '../components/settings/ClipPanel';
 import { Whiteboard } from './Whiteboard';
 import { VotePanel } from './VotePanel';
-import { RESULT_DELAY_MS, choiceOk, correctIndex } from './roundCategory';
+import { PlayersPanel } from './PlayersPanel';
+import { sortPlayers } from './players';
+import { RESULT_DELAY_MS, correctIndex } from './roundCategory';
 import { GearIcon } from '../components/icons';
 import { modals } from '../modals/ModalService';
 import { whisper } from '../services/WhisperService';
 import {
-  type Answer, type Command, type Session, isCode, joinSession, normalizeCode, sendCommand, sendHeard, setSessionSettings, submitAnswer,
-  watchPlayerView,
+  type Answer, type Command, type Session, isCode, joinSession, leaveSession, myNameIn, normalizeCode, sendCommand, sendHeard, setHost,
+  setSessionSettings, submitAnswer, watchConnection, watchMyAnswer, watchPlayerView,
 } from './session';
 
 type View = Omit<Session, 'answers'>;
@@ -83,14 +85,28 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
   const [status, setStatus] = useStatus();
   const setError = (text: string) => setStatus(text, 'error');
   const [busy, setBusy] = useState(false);
-  const [sentRound, setSentRound] = useState(0);
-  const [choice, setChoice] = useState<{ round: number; i: number } | null>(null);
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [online, setOnline] = useState(true);
+  const [resuming, setResuming] = useState(isCode(initialCode));
 
   useEffect(() => (me ? watchPlayerView(code, setView) : undefined), [me, code]);
+  useEffect(() => (me ? watchMyAnswer(code, me, setAnswer) : undefined), [me, code]);
+  useEffect(() => (me ? watchConnection(setOnline) : undefined), [me]);
 
-  async function join(e: React.FormEvent) {
+  // Fechou o browser a meio do jogo e voltou: entra logo, sem formulário.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !isCode(initialCode)) return; // uma vez (o StrictMode corre os efeitos duas vezes)
+    resumed.current = true;
+    void myNameIn(initialCode).then((n) => (n ? enter(n) : undefined)).catch(() => {}).finally(() => setResuming(false));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function join(e: React.FormEvent) {
     e.preventDefault();
-    const n = name.trim().slice(0, 24);
+    void enter(name.trim().slice(0, 24));
+  }
+
+  async function enter(n: string) {
     if (!isCode(code) || !n) return;
     setBusy(true);
     setError('');
@@ -105,16 +121,30 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
     }
   }
 
-  async function send(answer: Answer) {
-    try {
-      await submitAnswer(code, answer);
-      setSentRound(answer.round);
-      if (answer.choice != null) setChoice({ round: answer.round, i: answer.choice });
-    } catch (err) {
-      setError(message(err));
-    }
+  /** Volta ao formulário, para entrar outra vez ou noutra sessão. */
+  function backToForm() {
+    setMe(null);
+    setView(undefined);
+    setAnswer(null);
+    setError('');
   }
 
+  function leave() {
+    if (!confirm('Sair do jogo? Para só fazer uma pausa podes fechar o browser: ficas com o teu lugar.')) return;
+    leaveSession(code).then(backToForm, (err) => setError(message(err)));
+  }
+
+  const send = (a: Answer) => { submitAnswer(code, a).catch((err) => setError(message(err))); };
+
+  // Depois de pedir outra música, os botões esperam por ela (ou 12 s, se a TV não encontrar nenhuma).
+  const [nextFrom, setNextFrom] = useState<number | null>(null);
+  useEffect(() => {
+    if (nextFrom == null) return;
+    const timer = window.setTimeout(() => setNextFrom(null), 12_000);
+    return () => clearTimeout(timer);
+  }, [nextFrom]);
+  const next = () => { setNextFrom(view?.round?.n ?? null); command('next'); };
+  const makeHost = (id: string) => { setHost(code, id).catch((err) => setError(message(err))); };
   const command = (action: Command) => { sendCommand(code, action).catch((err) => setError(message(err))); };
 
   const hostPlaying = !!me && !!view && view.host === me && view.state === 'playing';
@@ -129,6 +159,15 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
   }, [myRank]);
   // Anfitrião: ouve com o Whisper os excertos que a TV pede (a TV é fraca demais). Um de cada vez, cada um só uma vez.
   const isHost = !!me && view?.host === me;
+  // Passaram-me o papel a meio (não conta ser anfitrião logo ao entrar).
+  const lastHost = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (isHost && lastHost.current && lastHost.current !== me) {
+      navigator.vibrate?.([30, 50, 30]);
+      setStatus('Agora és o anfitrião: comandas o jogo neste telemóvel.');
+    }
+    lastHost.current = view?.host;
+  }, [isHost, view?.host]); // eslint-disable-line react-hooks/exhaustive-deps
   const lyricJobs = view?.lyricJobs;
   const doneJobs = useRef(new Set<string>());
   useEffect(() => {
@@ -144,7 +183,9 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
   useEffect(() => { if (!hostPlaying) modals.closeAll(); }, [hostPlaying]);
 
   let body: React.ReactNode;
-  if (!me) {
+  if (!me && resuming) {
+    body = <p className="player-wait"><i className="spinner" aria-hidden="true" />A ligar…</p>;
+  } else if (!me) {
     body = (
       <form className="join" onSubmit={join}>
         <h1>Entrar no jogo</h1>
@@ -159,12 +200,17 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
       </form>
     );
   } else if (view === undefined) {
-    body = <p className="player-wait">A ligar…</p>;
+    body = <p className="player-wait"><i className="spinner" aria-hidden="true" />A ligar…</p>;
   } else if (view === null) {
-    body = <p className="player-wait">A sessão terminou: a TV foi desligada.</p>;
+    body = (
+      <div className="player-lobby">
+        <h1>A TV desligou-se</h1>
+        <p className="hint">Se ela voltar, continuas no jogo sem fazer nada.</p>
+        <button type="button" className="btn btn-outline" onClick={backToForm}>Entrar noutro jogo</button>
+      </div>
+    );
   } else {
-    const players = Object.entries(view.players ?? {}).sort((a, b) => a[1].joinedAt - b[1].joinedAt);
-    const isHost = view.host === me;
+    const players = sortPlayers(view.players);
     const hostName = view.host ? view.players?.[view.host]?.name : undefined;
     const round = view.round;
 
@@ -177,16 +223,16 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
               <p className="big-count">Ficaste em {myRank}.º lugar com {myScore} {myScore === 1 ? 'ponto' : 'pontos'}</p>
             </>
           ) : <h1>Estás dentro, {view.players?.[me]?.name ?? name}!</h1>}
-          <p className="big-count">{players.length} {players.length === 1 ? 'jogador ligado' : 'jogadores ligados'}</p>
-          <ul className="player-names">{players.map(([id, p]) => <li key={id}>{p.name}{id === view.host ? ' · anfitrião' : ''}</li>)}</ul>
           {isHost
             ? <button type="button" className="btn btn-green" onClick={() => command('start')}>{view.state === 'ended' ? 'Novo jogo' : 'Começar jogo'}</button>
             : <p className="hint">À espera que {hostName ?? 'o anfitrião'} comece {view.state === 'ended' ? 'um jogo novo' : 'o jogo'}.</p>}
+          <PlayersPanel players={players} me={me} host={view.host} scores={view.state === 'ended' ? view.scores ?? {} : undefined} onMakeHost={makeHost} />
           {isHost && <HostSettings code={code} saved={view.settings} setStatus={setStatus} />}
+          <button type="button" className="btn-link" onClick={leave}>Sair do jogo</button>
         </div>
       );
     } else if (!round) {
-      body = <p className="player-wait">A escolher a primeira música…</p>;
+      body = <p className="player-wait"><i className="spinner" aria-hidden="true" />A escolher a primeira música…</p>;
     } else {
       const cat = round.cat;
       const answerWords = round.revealed && round.answer ? round.answer.split(' ') : null;
@@ -194,7 +240,10 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
       const picking = !!cat?.options?.length && !!cat.picker;
       const choosing = !!cat?.options?.length && !cat.lyric && !picking;
       const open = !round.revealed && !round.locked;
-      const picked = choice?.round === round.n ? choice.i : undefined;
+      const sent = answer?.round === round.n;
+      const picked = sent ? answer.choice : undefined;
+      const won = !!round.won?.[me];
+      const miss = picking && cat.picker!.closest && picked != null ? Math.abs(picked - correctIndex(round)) : 0;
       // Respostas dos outros para votar (as minhas não).
       const voteTargets = players.filter(([id]) => id !== me && round.answered?.[id]).map(([id, p]) => ({ id, name: p.name }));
       body = (
@@ -215,11 +264,14 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
           )}
           {round.revealed ? (
             <div className="player-reveal">
+              {cat?.options && !cat.lyric && (
+                <p className={`verdict${won ? ' won' : ''}`}>{won ? 'Certo! +1 ponto' : picked == null ? 'Não respondeste' : 'Não foi desta'}</p>
+              )}
               <b className="b-year">{round.year ?? '????'}</b>
               <span>{round.artist} · <i>{round.title}</i></span>
-              {round.answer && <span>Resposta: <b>{round.answer}</b></span>}
+              {round.answer && !choosing && <span>Resposta: <b>{round.answer}</b></span>}
               {picking && picked != null && (
-                <span>Escolheste <b>{cat.options![picked]}</b> {choiceOk(round, picked) ? '✓' : '✗'}</span>
+                <span>Escolheste <b>{cat.options![picked]}</b>{miss > 0 && `, a ${miss} ${miss === 1 ? 'ano' : 'anos'}`}</span>
               )}
               <p className="hint">Vê as respostas de todos na TV.</p>
             </div>
@@ -228,25 +280,39 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
           ) : picking ? (
             <Picker key={round.n} options={cat.options!} sent={picked} onSubmit={(i) => void send({ round: round.n, choice: i })} />
           ) : choosing ? null : (
-            <Whiteboard key={round.n} round={round.n} onSubmit={send} sent={sentRound === round.n} />
+            <Whiteboard key={round.n} round={round.n} onSubmit={send} sent={sent} />
           )}
-          {sentRound === round.n && open && <p className="hint">Resposta enviada. Podes mudá-la até revelarem.</p>}
-          {choosing && open && sentRound !== round.n && <p className="hint">Toca na tua resposta.</p>}
+          {sent && open && <p className="hint">Resposta enviada. Podes mudá-la até revelarem.</p>}
+          {choosing && open && !sent && <p className="hint">Toca na tua resposta.</p>}
         </div>
       );
     }
 
-    if (isHost && view.state === 'playing') {
+    if (view.state === 'playing') {
+      const closed = !!round && (round.revealed || !!round.locked);
+      const loading = !round || nextFrom === round.n;
       body = (
         <>
           {body}
-          <div className="host-controls" role="group" aria-label="Comandos do anfitrião">
-            <button type="button" className="btn btn-outline" onClick={() => command('play')}>▶ Tocar</button>
-            <button type="button" className="btn btn-outline" onClick={() => command('reveal')}>Revelar</button>
-            <button type="button" className="btn btn-outline" onClick={() => command('next')}>Próxima</button>
-            <button type="button" className="btn btn-outline"
-              onClick={() => { if (confirm('Terminar o jogo e mostrar a classificação final na TV?')) command('end'); }}>Terminar jogo</button>
-          </div>
+          <details className="players-details">
+            <summary>Jogadores <span>{players.length}</span></summary>
+            <PlayersPanel players={players} me={me} host={view.host} scores={view.scores ?? {}} onMakeHost={makeHost} />
+            <button type="button" className="btn-link" onClick={leave}>Sair do jogo</button>
+          </details>
+          {isHost && (
+            <div className="host-controls" role="group" aria-label="Comandos do anfitrião">
+              {/* Um só botão grande: o passo seguinte da ronda. */}
+              <button type="button" className={`btn host-main ${closed ? 'btn-green' : 'host-reveal'}`} disabled={loading} onClick={() => (closed ? next() : command('reveal'))}>
+                {loading ? 'A escolher a música…' : closed ? 'Próxima música' : 'Revelar'}
+              </button>
+              <button type="button" className="btn btn-outline" disabled={loading} onClick={() => command('play')}>Tocar / parar</button>
+              {closed
+                ? <button type="button" className="btn btn-outline" onClick={() => command('reveal')}>Ver a carta</button>
+                : <button type="button" className="btn btn-outline" disabled={loading} onClick={next}>Saltar</button>}
+              <button type="button" className="btn btn-outline"
+                onClick={() => { if (confirm('Terminar o jogo e mostrar a classificação final na TV?')) command('end'); }}>Terminar</button>
+            </div>
+          )}
         </>
       );
     }
@@ -262,6 +328,7 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
             onClick={() => openGameSettings(code, view?.settings ?? undefined, setStatus)}><GearIcon /></button>
         )}
       </header>
+      {me && !online && <p className="offline-bar" role="status"><i className="spinner" aria-hidden="true" />Sem ligação. A tentar voltar ao jogo…</p>}
       {body}
       {status.text && <p className={`status${status.kind === 'error' ? ' error' : ''}`} role="status">{status.text}</p>}
     </div>

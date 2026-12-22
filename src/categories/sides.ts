@@ -1,12 +1,12 @@
 // Lado A (iniciante) e lado B (experiente).
 // As cores são inventadas (variáveis --cat-* em style.css). Cada cor é a mesma pergunta nos dois lados,
-// e o lado B é a versão mais apertada (ex.: amarelo = ±4 anos no A, ano exato no B).
+// e o lado B é a versão mais apertada (ex.: amarelo = o mais perto no A, ano exato no B).
 // A letra (roxo) está em todos, com peso 2 no sorteio.
 import type { Mode, Settings, SideKey, Track } from '../types';
 import {
-  AgeCategory, AlbumChoiceCategory, AlbumNameCategory, ArtistChoiceCategory, BeforeAfterCategory, BeforeYearCategory,
-  Category, type CategoryContext, ChorusCategory, ExactYearCategory, HalfDecadeCategory, PopularityCategory,
-  SingerCategory, TitleCategory, TitleChoiceCategory, YearWindowCategory,
+  AgeCategory, AlbumChoiceCategory, AlbumNameCategory, ArtistChoiceCategory, Category, type CategoryContext, ChorusCategory,
+  ClosestYearCategory, ExactYearCategory, HitDuelCategory, HitPodiumCategory, PopularityCategory, SingerCategory, TimeCapsuleCategory,
+  TitleCategory, TitleChoiceCategory,
 } from './Category';
 
 const PINK = 'pink';
@@ -14,13 +14,18 @@ const YELLOW = 'yellow';
 const BLUE = 'blue';
 const ORANGE = 'orange';
 const PURPLE = 'purple';
+const RED = 'red';
 
 /** Rondas sem sair a partir das quais o peso de uma categoria deixa de crescer. */
 const MAX_WAIT = 6;
 
 // Instâncias fixas: o sorteio procura a categoria sorteada na lista do lado (indexOf).
 const chorus = new ChorusCategory(PURPLE);
+const closest = new ClosestYearCategory(YELLOW);
 const exact = new ExactYearCategory(YELLOW);
+const capsuleA = new TimeCapsuleCategory(3, 8, Infinity, BLUE);
+const capsuleB = new TimeCapsuleCategory(4, 2, 8, BLUE);
+const podium = new HitPodiumCategory(RED);
 
 export class CategorySide {
   constructor(
@@ -56,27 +61,26 @@ export class CategorySide {
   }
 }
 
-//            rosa: quem canta              amarelo: ano              azul: época                   laranja: título
+// Rosa: quem canta. Amarelo: ano. Azul: o que aconteceu nesse ano. Laranja: título. Roxo: letra. Vermelho: popularidade.
 export const SIDES: Record<SideKey, CategorySide> = {
-  beginner: new CategorySide('A', 'Iniciante', [new ArtistChoiceCategory(PINK), new YearWindowCategory(4, YELLOW), new BeforeYearCategory(BLUE), new TitleChoiceCategory(ORANGE), chorus]),
-  expert: new CategorySide('B', 'Experiente', [new SingerCategory(PINK), exact, new HalfDecadeCategory(BLUE), new TitleCategory(ORANGE), chorus]),
+  beginner: new CategorySide('A', 'Iniciante', [new ArtistChoiceCategory(PINK), closest, capsuleA, new TitleChoiceCategory(ORANGE), chorus, new HitDuelCategory(RED)]),
+  expert: new CategorySide('B', 'Experiente', [new SingerCategory(PINK), exact, capsuleB, new TitleCategory(ORANGE), chorus, podium]),
 };
 
-// Modo por artista: as perguntas passam a ser sobre o artista e os seus álbuns.
-//            rosa: álbum                   amarelo: ano              azul: comparar                laranja: idade
+// Modo por artista: rosa passa a ser o álbum e laranja a idade do artista; o duelo é com outra música dele.
 export const ARTIST_SIDES: Record<SideKey, CategorySide> = {
-  beginner: new CategorySide('A', 'Iniciante', [new AlbumChoiceCategory(PINK), new YearWindowCategory(3, YELLOW), new BeforeAfterCategory(BLUE), new AgeCategory(5, ORANGE), chorus]),
-  expert: new CategorySide('B', 'Experiente', [new AlbumNameCategory(PINK), exact, new PopularityCategory(BLUE), new AgeCategory(2, ORANGE), chorus]),
+  beginner: new CategorySide('A', 'Iniciante', [new AlbumChoiceCategory(PINK), closest, capsuleA, new AgeCategory(5, ORANGE), chorus, new PopularityCategory(RED)]),
+  expert: new CategorySide('B', 'Experiente', [new AlbumNameCategory(PINK), exact, capsuleB, new AgeCategory(2, ORANGE), chorus, podium]),
 };
 
 /** Lado das categorias para este modo. */
 export const sideFor = (mode: Mode, side: SideKey): CategorySide => (mode === 'artists' ? ARTIST_SIDES : SIDES)[side];
 
 /** Contexto das categorias a partir das definições. */
-export const contextFor = (s: Settings, pastArtists: CategoryContext['pastArtists'] = []): CategoryContext => ({
+export const contextFor = (s: Settings, past: CategoryContext['past'] = []): CategoryContext => ({
   artistNames: s.artists.map((a) => a.name),
   decades: s.mode === 'decades' ? s.decades : [],
-  pastArtists,
+  past,
 });
 
 /** Todas as categorias por chave (para o histórico). */

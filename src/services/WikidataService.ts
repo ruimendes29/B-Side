@@ -36,6 +36,10 @@ interface Entity { claims?: Claims; descriptions?: Record<string, { value: strin
 const ids = (claims: Claims | undefined, prop: string) => (claims?.[prop] || [])
   .map((c) => (c.mainsnak?.datavalue?.value as { id?: string } | undefined)?.id).filter((x): x is string => !!x);
 
+/** IDs de artista no Spotify (P1902). */
+const spotifyOf = (entity: Entity) => (entity.claims?.P1902 || [])
+  .map((c) => c.mainsnak?.datavalue?.value).filter((v): v is string => typeof v === 'string' && /^[A-Za-z0-9]{22}$/.test(v));
+
 function isMusician(entity: Entity) {
   const c = entity.claims;
   if (ids(c, 'P106').some((q) => MUSIC_JOBS.has(q)) || ids(c, 'P31').some((q) => MUSIC_TYPES.has(q))) return true;
@@ -70,24 +74,35 @@ export class WikidataService {
     return ISO[qid];
   }
 
+  /** Músicos e bandas com este nome (e não álbuns com o mesmo nome), pela ordem da pesquisa. */
+  private async musicians(name: string): Promise<Entity[]> {
+    const found = await this.get<{ search?: { id: string }[] }>({ action: 'wbsearchentities', search: name, language: 'en', uselang: 'en', type: 'item', limit: 7 });
+    const qids = (found.search || []).map((s) => s.id);
+    if (!qids.length) return [];
+    const json = await this.get<{ entities?: Record<string, Entity> }>({ action: 'wbgetentities', ids: qids.join('|'), props: 'claims|descriptions', languages: 'en|pt' });
+    return qids.map((q) => json.entities?.[q]).filter((e): e is Entity => !!e && isMusician(e));
+  }
+
+  /** IDs do artista no Spotify ([] = a Wikidata não sabe). Falhas de rede rebentam, para se tentar outra vez. */
+  async spotifyIds(name: string): Promise<string[]> {
+    const artist = (await this.musicians(name)).find((e) => spotifyOf(e).length);
+    return artist ? spotifyOf(artist).slice(0, 3) : [];
+  }
+
   /** País (ISO, ex.: "BR") do artista segundo a Wikidata, ou null. */
   async artistCountry(name: string): Promise<string | null> {
     const key = normalize(name);
     if (key in this.cache) return this.cache[key] || null;
     try {
-      const found = await this.get<{ search?: { id: string }[] }>({ action: 'wbsearchentities', search: name, language: 'en', uselang: 'en', type: 'item', limit: 7 });
-      const qids = (found.search || []).map((s) => s.id);
+      const [artist] = await this.musicians(name);
       let country = '';
-      if (qids.length) {
-        const json = await this.get<{ entities?: Record<string, Entity> }>({ action: 'wbgetentities', ids: qids.join('|'), props: 'claims|descriptions', languages: 'en|pt' });
-        // O primeiro resultado que é músico ou banda (e não um álbum com o mesmo nome).
-        const artist = qids.map((q) => json.entities?.[q]).find((e): e is Entity => !!e && isMusician(e));
-        const c = artist?.claims;
+      if (artist) {
+        const c = artist.claims;
         // Bandas: país de origem (P495); pessoas: nacionalidade (P27); por fim, país (P17).
         const qid = [...ids(c, 'P495'), ...ids(c, 'P27'), ...ids(c, 'P17')][0];
         if (qid) country = (await this.isoOf(qid)) || '';
         // Sem país nos dados, a descrição às vezes diz-o (ex.: Calema: "São-Toméan musical duo").
-        if (!country && artist) country = fromDescription(artist) || '';
+        if (!country) country = fromDescription(artist) || '';
       }
       this.cache[key] = country;
       const keys = Object.keys(this.cache);

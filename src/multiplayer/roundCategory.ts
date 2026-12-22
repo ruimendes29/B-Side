@@ -1,5 +1,6 @@
 // A categoria como os telemóveis a veem: sem a resposta (sem Firebase, para se poder testar).
 import type { CategoryView } from '../hooks/useGame';
+import type { Picker } from '../categories/Category';
 
 /** A opção certa aparece 1,2 s depois de revelar, na TV e nos telemóveis (como a resposta da TV, em style.css). */
 export const RESULT_DELAY_MS = 1200;
@@ -9,8 +10,8 @@ export interface RoundCategory {
   color: string;
   ask: string;
   options?: string[];
-  /** Muitas opções (anos, idades): escolhe-se num <select>; vale até `tolerance` opções ao lado da certa. */
-  picker?: { tolerance: number };
+  /** Muitas opções (anos, idades): escolhe-se num <select>; ver Question em Category.ts. */
+  picker?: Picker;
   /** A letra só leva o número de palavras escondidas, nunca as palavras. */
   lyric?: { shown: string; blanks: number };
 }
@@ -41,14 +42,8 @@ export function correctIndex(round: { answer?: string | null; correct?: number |
   return round.answer && round.cat?.options ? round.cat.options.indexOf(round.answer) : -1;
 }
 
-/** A escolha vale? (a certa, ou dentro da tolerância nas rodas). */
-export function choiceOk(round: Parameters<typeof correctIndex>[0], choice: number | undefined) {
-  const right = correctIndex(round);
-  return right >= 0 && choice != null && Math.abs(choice - right) <= (round.cat?.picker?.tolerance ?? 0);
-}
-
 /**
- * Quem ganha um ponto nesta ronda: nas categorias com opções, quem tocou na certa;
+ * Quem ganha um ponto nesta ronda: nas categorias com opções, quem tocou na certa (ou ficou mais perto);
  * nas outras, quem tem mais aprovações do que rejeições. Só depois de revelar.
  */
 export function roundWinners(
@@ -62,9 +57,12 @@ export function roundWinners(
   const options = round.cat?.options?.length && !round.cat.lyric ? round.cat.options : null;
   if (options) {
     const right = correctIndex(round);
-    const tol = round.cat?.picker?.tolerance ?? 0;
-    return right < 0 ? [] : Object.entries(answers)
-      .filter(([, a]) => a.round === round.n && a.choice != null && Math.abs(a.choice - right) <= tol).map(([id]) => id);
+    if (right < 0) return [];
+    const { tolerance = 0, closest = false } = round.cat?.picker ?? {};
+    const misses = Object.entries(answers).filter(([, a]) => a.round === round.n && a.choice != null)
+      .map(([id, a]) => ({ id, miss: Math.abs(a.choice! - right) })).filter((m) => m.miss <= tolerance);
+    const best = Math.min(...misses.map((m) => m.miss));
+    return misses.filter((m) => !closest || m.miss === best).map((m) => m.id);
   }
   return Object.keys(round.answered ?? {}).filter((id) => tally(id, votes).ok);
 }

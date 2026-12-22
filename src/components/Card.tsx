@@ -26,7 +26,7 @@ const catStyle = (color: string) => ({ '--cat': color }) as React.CSSProperties;
 /** A carta: frente com a categoria sorteada, verso com artista, ano, título e a resposta da categoria. */
 export function Card({ phase, track, revealed, year, front, answer, spinning, onReveal }: Props) {
   let msg = MESSAGES[phase];
-  if (phase === 'playing' && front) msg = 'Escrevam a resposta!';
+  if (phase === 'playing' && front) msg = front.cat.options ? 'Escolham a resposta!' : 'Escrevam a resposta!';
   if (spinning) msg = 'A sortear a categoria…';
   const showAnswer = revealed && year !== undefined && answer;
   const q = front && !front.rolling ? front.cat : null;

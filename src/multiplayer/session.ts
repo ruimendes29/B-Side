@@ -1,27 +1,27 @@
 // Sessões com TV e telemóveis no Firebase Realtime Database (projeto b-side-c1322, conta pessoal do Rui).
 // Guarda só o necessário: a TV, as definições (o anfitrião muda-as no telemóvel), os jogadores,
 // a ronda atual e as respostas dessa ronda. A sessão é apagada quando a TV se desliga (onDisconnect)
-// ou quando fica sem jogadores (a TV apaga-a, ver TvApp); cada jogador sai quando fecha o separador.
+// ou quando fica sem jogadores (a TV apaga-a, ver TvApp). Quem fecha o separador fica como desligado (`offline`)
+// e volta ao mesmo lugar ao reabrir a página; só sai se carregar em Sair ou se a TV desistir de esperar.
 // A configuração web do Firebase não é secreta: o acesso é controlado por database.rules.json.
 import {
-  browserLocalPersistence, connectAuthEmulator, indexedDBLocalPersistence, inMemoryPersistence, initializeAuth, signInAnonymously,
+  browserLocalPersistence, browserSessionPersistence, connectAuthEmulator, indexedDBLocalPersistence, initializeAuth, signInAnonymously,
 } from 'firebase/auth';
 import {
   connectDatabaseEmulator, get, getDatabase, increment, onChildAdded, onDisconnect, onValue, push, ref, remove, serverTimestamp, set, update,
 } from 'firebase/database';
 import type { LangKey, Settings } from '../types';
 import type { RoundCategory } from './roundCategory';
+import type { Player } from './players';
 import { app, emulator } from './firebaseApp';
 
-const auth = initializeAuth(app, { persistence: emulator ? inMemoryPersistence : [indexedDBLocalPersistence, browserLocalPersistence] });
+const auth = initializeAuth(app, { persistence: emulator ? browserSessionPersistence : [indexedDBLocalPersistence, browserLocalPersistence] });
 const db = getDatabase(app);
 
 if (emulator) {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectDatabaseEmulator(db, '127.0.0.1', 9000);
 }
-
-export interface Player { name: string; joinedAt: number }
 
 export interface RoundInfo {
   n: number;
@@ -37,6 +37,8 @@ export interface RoundInfo {
   artist?: string;
   /** Quem respondeu por escrito/desenho (os outros votam nessas respostas depois de revelar). */
   answered?: Record<string, true> | null;
+  /** Quem ganhou o ponto, nas categorias com opções (os telemóveis não veem as respostas dos outros). */
+  won?: Record<string, true> | null;
 }
 
 /** `choice`: índice da opção escolhida, nas categorias com opções (aí não há quadro). */
@@ -105,8 +107,20 @@ export async function endSession(code: string) {
   await remove(at(code));
 }
 
-export const watchSession = (code: string, cb: (s: Session | null) => void) =>
-  onValue(at(code), (snap) => cb(snap.val()));
+/**
+ * Segue a sessão. Se a rede da TV falhar por momentos, o servidor apaga a sessão (onDisconnect):
+ * quando a ligação volta, a TV repõe-na como estava, menos as respostas da ronda.
+ */
+export function watchSession(code: string, cb: (s: Session | null) => void) {
+  let last: Session | null = null;
+  return onValue(at(code), (snap) => {
+    const s: Session | null = snap.val();
+    if (s || !last) { last = s ?? last; cb(s); return; }
+    const { tv, state, host, settings, players, round, scores } = last;
+    void set(at(code), plain({ tv, state, host, settings, players, round, scores }))
+      .then(() => onDisconnect(at(code)).remove());
+  });
+}
 
 /** Comandos do anfitrião: a TV executa cada um e apaga-o. */
 export const onCommand = (code: string, cb: (action: Command) => void) =>
@@ -115,7 +129,9 @@ export const onCommand = (code: string, cb: (action: Command) => void) =>
     cb(snap.val()?.action);
   });
 
+/** Há um só campo `host`, por isso nunca há dois anfitriões. Escrevem-no a TV e o próprio anfitrião, ao passar o papel. */
 export const setHost = (code: string, host: string | null) => set(at(code, 'host'), host);
+export const removePlayer = (code: string, id: string) => remove(at(code, `players/${id}`));
 export const setState = (code: string, state: Session['state']) => set(at(code, 'state'), state);
 /** Nova ronda: apaga as respostas e os votos da anterior. */
 export const startRound = (code: string, round: RoundInfo) => update(at(code), { round, answers: null, votes: null });
@@ -153,21 +169,51 @@ export async function remoteHeard(code: string, preview: string, lang?: LangKey,
 
 // ---------- Telemóvel ----------
 
+let stopPresence = () => {};
+
 export async function joinSession(code: string, name: string) {
   const me = await signIn();
   if (!(await get(at(code, 'tv'))).exists()) throw new Error(`Não há nenhuma sessão ${code}. Confirma o código na TV.`);
   const node = at(code, `players/${me}`);
-  let joinedAt: object | number = serverTimestamp();
+  const offline = at(code, `players/${me}/offline`);
+  // Quem volta mantém a ordem de entrada.
+  let joinedAt: object | number = (await get(node)).val()?.joinedAt ?? serverTimestamp();
   const add = async () => {
     await set(node, { name, joinedAt });
-    await onDisconnect(node).remove();
+    await onDisconnect(offline).set(true);
   };
   await add();
-  joinedAt = (await get(node)).val().joinedAt; // ao voltar, mantém a ordem (o anfitrião é o primeiro)
-  // Ecrã bloqueado ou rede em baixo: o Firebase tira o jogador; quando a ligação volta, ele volta a entrar.
-  onValue(ref(db, '.info/connected'), (c) => { if (c.val()) add().catch(() => {}); });
+  joinedAt = (await get(node)).val().joinedAt;
+  stopPresence();
+  const subs = [
+    // Ecrã bloqueado ou rede em baixo: fica como desligado; quando a ligação volta, volta também o jogador.
+    watchConnection((on) => { if (on) add().catch(() => {}); }),
+    // O servidor pode dar pela queda da ligação antiga já depois de a nova estar aberta.
+    onValue(offline, (s) => { if (s.val()) remove(offline).catch(() => {}); }),
+  ];
+  stopPresence = () => subs.forEach((off) => off());
   return me;
 }
+
+/** O meu nome nesta sessão, se já lá estou (fechei o browser a meio e voltei). */
+export async function myNameIn(code: string): Promise<string | null> {
+  return (await get(at(code, `players/${await signIn()}/name`))).val();
+}
+
+/** Sair de vez: deixa de contar como jogador. */
+export async function leaveSession(code: string) {
+  const node = at(code, `players/${await signIn()}`);
+  stopPresence();
+  await onDisconnect(node).cancel();
+  await remove(node);
+}
+
+/** Estado da ligação deste browser ao Firebase. */
+export const watchConnection = (cb: (online: boolean) => void) => onValue(ref(db, '.info/connected'), (s) => cb(!!s.val()));
+
+/** A minha resposta (volta a aparecer se recarregar a página a meio da ronda). */
+export const watchMyAnswer = (code: string, me: string, cb: (a: Answer | null) => void) =>
+  onValue(at(code, `answers/${me}`), (s) => cb(s.val()));
 
 /** O telemóvel ouve só o que precisa (não as respostas dos outros, que podem ter desenhos). */
 export function watchPlayerView(code: string, cb: (s: Omit<Session, 'answers'> | null) => void) {

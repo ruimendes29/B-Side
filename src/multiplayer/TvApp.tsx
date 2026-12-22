@@ -15,14 +15,18 @@ import { Controls } from '../components/Controls';
 import { Progress } from '../components/Progress';
 import { History } from '../components/History';
 import { GlassCard } from '../components/GlassCard';
-import { RESULT_DELAY_MS, type RoundCategory, choiceOk, publicCategory, roundWinners, tally } from './roundCategory';
+import { RESULT_DELAY_MS, type RoundCategory, publicCategory, roundWinners, tally } from './roundCategory';
+import { type Player, nextHost, sortPlayers } from './players';
+import { PlayerName } from './PlayerName';
 import { GameOver, Leaderboard } from './Leaderboard';
 import {
-  type Answer, type Player, type Session, awardPoints, createSession, endSession, joinUrl, lockRound, onCommand, remoteHeard, resetGame,
+  type Answer, type Session, awardPoints, createSession, endSession, joinUrl, lockRound, onCommand, remoteHeard, removePlayer, resetGame,
   revealRound, setHost, setState, startRound, watchSession,
 } from './session';
 
-const EMPTY_GRACE_MS = 60_000; // um telemóvel com o ecrã bloqueado sai por momentos: não apagar logo
+const EMPTY_GRACE_MS = 60_000;
+const HOST_GRACE_MS = 30_000; // anfitrião desligado: tempo para voltar antes de passar o papel a outro
+const AWAY_MS = 10 * 60_000; // jogador desligado: tempo para voltar antes de sair da lista (os pontos ficam guardados)
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function Lobby({ code, players, host, sound, onSound, error }: {
@@ -44,8 +48,8 @@ function Lobby({ code, players, host, sound, onSound, error }: {
               <p className="tv-code">{code}</p>
             </div>
           </div>
-          <p className="big-count">{players.length} {players.length === 1 ? 'jogador ligado' : 'jogadores ligados'}</p>
-          <ul className="player-names">{players.map(([id, p]) => <li key={id}>{p.name}{id === host ? ' · anfitrião' : ''}</li>)}</ul>
+          <p className="big-count">{!players.length ? 'À espera de jogadores…' : `${players.length} ${players.length === 1 ? 'jogador' : 'jogadores'}`}</p>
+          <ul className="player-names">{players.map(([id, p]) => <li key={id}><PlayerName id={id} player={p} host={id === host} /></li>)}</ul>
           <p className="hint">{hostName ? `${hostName} escolhe as definições e começa o jogo no telemóvel.` : 'O primeiro a entrar é o anfitrião.'}</p>
           {/* O browser só deixa tocar som depois de um clique ou tecla nesta página. */}
           <button type="button" className={`btn ${sound ? 'btn-outline' : 'btn-green'}`} autoFocus onClick={onSound}>
@@ -70,7 +74,10 @@ function Results({ players, answers, round, cat, solution, votes }: {
   const options = cat?.options?.length && !cat.lyric && !cat.picker ? cat.options : null;
   // Rodas (anos, idades): o que cada um escolheu, a verde ou vermelho depois de revelar.
   const picks = cat?.options?.length && cat.picker ? cat.options : null;
-  const right = (choice?: number) => choiceOk({ answer: solution?.category?.answer, correct: solution?.category?.correct, cat }, choice);
+  const correct = solution?.category?.correct;
+  const winners = roundWinners({ revealed: !!solution, n: round, answer: solution?.category?.answer, correct, cat }, answers);
+  /** No "mais perto ganha", por quantos anos falhou. */
+  const miss = (c: number) => (cat?.picker?.closest && correct != null && correct >= 0 && c !== correct ? Math.abs(c - correct) : 0);
   const cols = players.length <= 4 ? Math.max(players.length, 1) : players.length <= 8 ? 4 : 5;
   const rows = Math.ceil(players.length / cols);
   return (
@@ -80,11 +87,11 @@ function Results({ players, answers, round, cat, solution, votes }: {
         <ul className="tv-picks">
           {players.map(([id, p]) => {
             const c = answerOf(id)?.choice;
-            const state = !solution || c == null ? '' : right(c) ? 'right' : 'wrong';
+            const state = !solution || c == null ? '' : winners.includes(id) ? 'right' : 'wrong';
             return (
               <li key={id} className={state || undefined}>
                 <span>{p.name}</span>
-                <b>{c == null ? 'Sem resposta' : picks[c]}</b>
+                <b>{c == null ? 'Sem resposta' : picks[c]}{c != null && miss(c) > 0 && <small> a {miss(c)} {miss(c) === 1 ? 'ano' : 'anos'}</small>}</b>
               </li>
             );
           })}
@@ -92,7 +99,7 @@ function Results({ players, answers, round, cat, solution, votes }: {
       ) : options ? (
         <div className="tv-results-choices">
           <GlassCard color={cat!.color} options={options} delayMs={RESULT_DELAY_MS}
-            correct={solution?.category ? options.indexOf(solution.category.answer) : -1}
+            correct={correct ?? -1}
             votes={options.map((_, i) => players.filter(([id]) => answerOf(id)?.choice === i).map(([, p]) => p.name))} />
           {players.some(([id]) => answerOf(id)?.choice == null) && (
             <p className="hint">Sem resposta: {players.filter(([id]) => answerOf(id)?.choice == null).map(([, p]) => p.name).join(', ')}</p>
@@ -164,7 +171,7 @@ export default function TvApp() {
   useEffect(() => { createSession(loadSettings()).then(setCode, (e) => setError(message(e))); }, [gen]);
   useEffect(() => (code ? watchSession(code, setSession) : undefined), [code]);
 
-  const players = Object.entries(session?.players ?? {}).sort((a, b) => a[1].joinedAt - b[1].joinedAt);
+  const players = sortPlayers(session?.players);
 
   // OK: acabam as respostas, a carta vira e aparece "Results are in!" com a resposta certa. Outro OK fecha.
   const resultsRef = useRef(false);
@@ -198,13 +205,25 @@ export default function TvApp() {
     else if (action in actionsRef.current) actionsRef.current[action as 'play' | 'reveal' | 'next' | 'replay']();
   }) : undefined), [code]);
 
-  // Anfitrião: o primeiro a entrar; se sair, passa ao seguinte.
+  // Anfitrião: o primeiro a entrar. Se sair, passa logo a outro; se se desligar, só passado HOST_GRACE_MS.
+  const heir = session ? nextHost(players, session.host) : null;
   useEffect(() => {
-    if (!code || !session) return;
-    if (session.host && session.players?.[session.host]) return;
-    const first = players[0]?.[0] ?? null;
-    if (first !== (session.host ?? null)) void setHost(code, first);
-  }, [code, session]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!code || !heir) return;
+    const timer = window.setTimeout(() => { setHost(code, heir.id).catch(() => {}); }, heir.now ? 0 : HOST_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [code, heir?.id, heir?.now]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Quem se desligou há muito tempo sai da lista. Um temporizador por jogador, para um não reiniciar o dos outros.
+  const away = useRef(new Map<string, number>());
+  const offlineIds = players.filter(([, p]) => p.offline).map(([id]) => id).join(',');
+  useEffect(() => {
+    if (!code) return;
+    const now = new Set(offlineIds.split(',').filter(Boolean));
+    for (const [id, timer] of away.current) if (!now.has(id)) { clearTimeout(timer); away.current.delete(id); }
+    for (const id of now) {
+      if (!away.current.has(id)) away.current.set(id, window.setTimeout(() => { away.current.delete(id); void removePlayer(code, id); }, AWAY_MS));
+    }
+  }, [code, offlineIds]);
 
   // Sessão que já teve jogadores e ficou sem nenhum: apaga-a e mostra outro código.
   const hadPlayers = useRef(false);
@@ -261,8 +280,12 @@ export default function TvApp() {
     const answeredIds = Object.entries(s?.answers ?? {})
       .filter(([, a]) => a.round === game.round && (a.text || a.drawing))
       .map(([id]) => [id, true] as const);
+    const correct = game.answer?.correct ?? null;
+    const cat = s?.round?.cat ?? null;
+    const won = cat?.options ? roundWinners({ revealed: true, n: game.round, answer: answerText, correct, cat }, s?.answers) : [];
     void revealRound(code, {
-      revealed: true, answer: answerText ?? null, correct: game.answer?.correct ?? null, year: game.year, title: t.title, artist: t.artists.join(', '),
+      won: won.length ? Object.fromEntries(won.map((id) => [id, true as const])) : null,
+      revealed: true, answer: answerText ?? null, correct, year: game.year, title: t.title, artist: t.artists.join(', '),
       answered: answeredIds.length ? Object.fromEntries(answeredIds) : null,
     });
   }, [code, game.round, game.revealed, game.year, answerText]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -271,8 +294,11 @@ export default function TvApp() {
   const answers = session?.answers ?? {};
   // Classificação: pontos guardados + os desta ronda enquanto se vota (ainda podem mudar).
   const pending = new Set(round && awarded.current < round.n ? roundWinners(round, answers, session?.votes) : []);
-  const board = players.map(([id, p]) => ({ id, name: p.name, score: (session?.scores?.[id] ?? 0) + (pending.has(id) ? 1 : 0) }));
-  const answered = round ? players.filter(([id]) => answers[id]?.round === round.n).length : 0;
+  const board = players.map(([id, p]) => ({ id, name: p.name, offline: p.offline, score: (session?.scores?.[id] ?? 0) + (pending.has(id) ? 1 : 0) }));
+  const hasAnswered = (id: string) => !!round && answers[id]?.round === round.n;
+  // Não se espera por quem está desligado.
+  const playing = players.filter(([id, p]) => !p.offline || hasAnswered(id));
+  const answered = players.filter(([id]) => hasAnswered(id)).length;
   const ended = session?.state === 'ended';
   const lobby = !ended && session?.state !== 'playing';
   const solution: Solution | undefined = game.revealed && game.year !== undefined && game.track && answerText !== '…'
@@ -300,8 +326,8 @@ export default function TvApp() {
             onPlay={actions.play} onReplay={actions.replay} onNext={actions.next} onReveal={reveal} />
           {round && !round.revealed && (
             <p className="tv-progress">
-              Respostas: {answered}/{players.length}
-              {players.map(([id, p]) => <span key={id} className={answers[id]?.round === round.n ? 'done' : undefined}>{p.name}</span>)}
+              <b>{answered === playing.length && answered > 0 ? 'Já responderam todos!' : `Respostas: ${answered}/${playing.length}`}</b>
+              {players.map(([id, p]) => <span key={id} className={`chip${hasAnswered(id) ? ' done' : ''}`}><PlayerName id={id} player={p} /></span>)}
             </p>
           )}
           <p className={`status${status.kind === 'error' ? ' error' : ''}`} role="status" aria-live="polite">{status.text}</p>
@@ -318,7 +344,7 @@ export default function TvApp() {
       )}
       {ended && <div className="tv-overlay"><GameOver rows={board} /></div>}
       {!lobby && !ended && results && round && (
-        <div className="tv-overlay"><Results players={players} answers={answers} round={round.n} cat={round.cat} solution={solution} votes={session?.votes} /></div>
+        <div className="tv-overlay"><Results players={playing} answers={answers} round={round.n} cat={round.cat} solution={solution} votes={session?.votes} /></div>
       )}
     </div>
   );

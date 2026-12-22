@@ -123,6 +123,15 @@ export class MusicBrainzService {
     return a && { id: a.id, born: parseInt(a['life-span']?.begin?.slice(0, 4) || '', 10) || null, type: a.type || null };
   }
 
+  /** IDs do artista no Spotify, pelos links da página dele ([] = não tem). */
+  async spotifyIds(name: string): Promise<string[]> {
+    const a = await this.findArtist(name);
+    if (!a) return [];
+    const json = await this.get<{ relations?: { url?: { resource?: string } }[] }>(`${API}/artist/${a.id}?inc=url-rels&fmt=json`);
+    const found = (json.relations || []).map((r) => r.url?.resource?.match(/open\.spotify\.com\/artist\/([A-Za-z0-9]{22})/)?.[1]);
+    return [...new Set(found.filter((id): id is string => !!id))].slice(0, 3);
+  }
+
   /** Álbuns de estúdio por ordem (sem ao vivo nem compilações). */
   async studioAlbums(mbid: string): Promise<StudioAlbum[]> {
     type Rg = { id: string; title: string; 'first-release-date'?: string; 'secondary-types'?: string[] };

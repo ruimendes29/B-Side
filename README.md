@@ -33,15 +33,24 @@ Cada push e pull request para `main` corre `npm ci`, `npm run build` e `npm test
 
 Antes de cada música é sorteada uma categoria. Escolhe o lado no início (ou nas definições):
 
-| Lado A · Iniciante | Lado B · Experiente |
-|---|---|
-| Grupo ou solo (duetos e "feat." contam como grupo) | Título da música |
-| Antes de 2000? | Ano exato |
-| 4 anos para cima ou para baixo | Grupo ou cantor |
-| Década | Década |
-| 2 anos para cima ou para baixo | 3 anos para cima ou para baixo |
+| Cor | Lado A · Iniciante | Lado B · Experiente |
+|---|---|---|
+| Rosa | Quem canta? (3 opções) | Escreve quem canta |
+| Amarelo | O mais perto ganha (o ano mais próximo, até 10 anos) | Ano exato |
+| Azul | Cápsula do tempo: o que aconteceu nesse ano? (3 opções, anos afastados) | Cápsula do tempo (4 opções, anos próximos) |
+| Laranja | Qual é o título? (4 opções) | Título da música |
+| Roxo | Completar a letra | Completar a letra |
+| Vermelho | Duelo de êxitos: mais ou menos ouvida do que uma música que já tocou? | Pódio: em que lugar fica entre as que já tocaram? |
 
-Todas as categorias têm a mesma probabilidade. Ao revelar, a carta mostra a resposta certa dessa categoria. Para saber se é grupo ou solo, o site usa o tipo do artista no MusicBrainz. Com "Sem categoria" o jogo fica como antes, só a adivinhar o ano.
+Cada cor é a mesma pergunta nos dois lados, mais apertada no lado B. A letra sai mais vezes, a última categoria não se repete e as que não saem há mais rondas têm mais hipóteses. O Duelo e o Pódio precisam de músicas já tocadas, por isso não saem logo no início. Os acontecimentos da Cápsula do tempo estão em `src/categories/events.ts`. No Duelo e no Pódio, a pergunta diz a fonte: o **total de sempre no Spotify** (do [kworb.net](https://kworb.net/spotify/), que o atualiza todos os dias; a API do Spotify não dá esse número) ou, se faltar o total de alguma das músicas, o *rank* da **Deezer**, que mede audições recentes. O kworb não tem muitos artistas portugueses antigos. Ao revelar, a carta mostra a resposta certa dessa categoria.
+
+## Jogar na TV
+
+Abre `/tv` na TV e entra com o telemóvel pelo código. Há sempre um só anfitrião, que comanda o jogo.
+
+- **Fechar o browser não tira ninguém do jogo.** O jogador fica como "Desligado", com uma roda a girar no lugar do nome, e volta ao mesmo lugar e aos mesmos pontos quando reabrir. Sai de vez ao fim de 10 minutos, ou logo se carregar em "Sair do jogo".
+- **Passar o anfitrião:** em "Jogadores", o anfitrião carrega em "Tornar anfitrião". Se o anfitrião ficar desligado 30 segundos, passa para o jogador ligado que entrou primeiro.
+- As regras da base de dados estão em `database.rules.json` e publicam-se à mão na consola do Firebase. Publica-as antes de uma versão que as altere.
 
 ## Escolher as músicas
 
@@ -75,14 +84,15 @@ Em "Músicas", escolhe **Por artista**, pesquisa um ou mais artistas e adiciona-
 
 | Cor | Lado A · Iniciante | Lado B · Experiente |
 |---|---|---|
-| Rosa | Título da música | Nome do álbum |
-| Amarelo | Antes ou depois de X? | Ano exato |
-| Azul | 3 anos para cima ou para baixo | Qual dos artistas? (com 2 ou mais) / Nº da faixa no álbum (com 1) |
-| Laranja | Qual é o álbum? (3 opções) | Que álbum é? (1.º, 2.º… de estúdio) |
-| Roxo | Completar o refrão | 1 ano para cima ou para baixo |
+| Rosa | Qual é o álbum? | Nome do álbum |
+| Amarelo | O mais perto ganha | Ano exato |
+| Azul | Cápsula do tempo (3 opções) | Cápsula do tempo (4 opções) |
+| Laranja | Idade do artista (5 anos de margem) | Idade do artista (2 anos de margem) |
+| Roxo | Completar a letra | Completar a letra |
+| Vermelho | Mais ou menos ouvida do que outra música do artista? | Pódio |
 
 - As músicas, os excertos e a fama vêm da Deezer (as mais ouvidas de cada artista). Os **álbuns de estúdio**, a sua ordem, o ano original e o número da faixa vêm do **MusicBrainz**, porque a Deezer mistura álbuns de estúdio com edições de aniversário, ao vivo e compilações, e dá muitas vezes o ano da reedição.
-- Só entram músicas que saíram num álbum de estúdio. O ano é o do álbum, e o X de "Antes ou depois" é a mediana dos anos dos álbuns.
+- Só entram músicas que saíram num álbum de estúdio. O ano é o do álbum.
 - "Completar o refrão" mostra o verso que mais se repete na letra (do LRCLIB) com as últimas 2 ou 3 palavras em branco. A letra é lida no momento e não é guardada.
 - Se uma categoria não tiver dados para aquela música (ex.: sem refrão claro ou menos de 3 álbuns), o site sorteia outra.
 - A primeira música de cada artista demora uns segundos (o MusicBrainz aceita um pedido por segundo); as seguintes preparam-se enquanto se joga.

@@ -9,6 +9,7 @@ import { artistMode } from './ArtistModeService';
 import { BlockList } from './BlockList';
 import { lyrics, unheardLine } from './LyricsService';
 import { whisper } from './WhisperService';
+import { spotifyStreams } from './SpotifyStreamsService';
 
 // Fama: só aceita músicas entre as X% mais ouvidas na Deezer do mesmo grupo.
 export const FAME = { any: 1, known: 0.5, hits: 0.2 } as const;
@@ -38,6 +39,15 @@ export class TrackPicker {
       const heard = await whisper.heardWords(track.preview, track.lang ?? languages.detect(track.title) ?? undefined);
       if (heard) track.chorus = unheardLine(lines, heard);
     })().catch(() => {});
+  }
+
+  /** Total de sempre no Spotify (e o da adversária, no modo por artista), em segundo plano. */
+  private findStreams(track: Track) {
+    track.streamsCheck = spotifyStreams.artist(track.artists[0]).then((streamsOf) => {
+      track.streams = streamsOf(track.title);
+      const rival = track.facts?.rival;
+      if (rival) rival.streams = streamsOf(rival.title);
+    }).catch(() => {});
   }
 
   /**
@@ -76,6 +86,7 @@ export class TrackPicker {
   async pick(s: Settings, played: Set<string>, skipIds: (string | undefined)[], isStale: () => boolean): Promise<Track> {
     const track = await this.pickTrack(s, played, skipIds, isStale);
     this.findLyric(track);
+    this.findStreams(track);
     return track;
   }
 

@@ -1,7 +1,15 @@
 export const randInt = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
 export const pick = <T,>(arr: readonly T[], rng: () => number = Math.random): T => arr[Math.floor(rng() * arr.length)];
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-export const shuffle = <T,>(xs: readonly T[], rng: () => number = Math.random): T[] => [...xs].sort(() => rng() - 0.5);
+/** Fisher–Yates: todas as ordens são igualmente prováveis (com sort(random) a resposta certa ficava mais vezes no mesmo sítio). */
+export function shuffle<T>(xs: readonly T[], rng: () => number = Math.random): T[] {
+  const out = [...xs];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 /** localStorage com JSON; nunca rebenta (modo privado, storage cheio…). */
 export const store = {

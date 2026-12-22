@@ -2,8 +2,9 @@
 // a linha desliza para o lugar novo (FLIP) com um "solavanco" e uma cor rápida (verde a subir, vermelho a descer).
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
+import { PlayerName } from './PlayerName';
 
-export interface BoardRow { id: string; name: string; score: number }
+export interface BoardRow { id: string; name: string; score: number; offline?: boolean }
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -47,7 +48,7 @@ export function Leaderboard({ rows }: { rows: BoardRow[] }) {
         {sorted.map((r, i) => (
           <li key={r.id} ref={(el) => { if (el) els.current.set(r.id, el); else els.current.delete(r.id); }}>
             <span className="lb-pos">{i + 1}</span>
-            <span className="lb-name">{r.name}</span>
+            <span className="lb-name"><PlayerName id={r.id} player={r} /></span>
             {top > 0 && r.score === top && <span className="lb-crown" role="img" aria-label="Primeiro lugar">👑</span>}
             <b className="lb-score">{r.score}</b>
           </li>

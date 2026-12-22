@@ -27,21 +27,28 @@ export interface Settings {
 
 export interface Chorus { shown: string; hidden: string[] }
 
+/** Audições de uma música, para a comparar com outras. */
+export interface Plays {
+  /** Rank da Deezer (0 a 1 000 000): audições recentes. */
+  rank?: number;
+  /** Total de sempre no Spotify, quando se sabe. */
+  streams?: number;
+}
+
 /** Dados do modo por artista, para as categorias. */
 export interface ArtistFacts {
   source: string;
   albumName: string;
   albumOrder: number;
   studioTitles: string[];
-  pivot: number;
   /** Ano de nascimento do artista (ou de fundação do grupo), do MusicBrainz. */
   born: number | null;
   group: boolean | null;
-  /** Outra música do artista e a sua popularidade na Deezer, para comparar. */
-  rival: { title: string; rank: number } | null;
+  /** Outra música do artista e as suas audições, para comparar. */
+  rival: ({ title: string } & Plays) | null;
 }
 
-export interface Track {
+export interface Track extends Plays {
   id: string;
   deezerId: number;
   title: string;
@@ -54,16 +61,17 @@ export interface Track {
   image?: string;
   link?: string;
   preview: string;
-  rank?: number;
   lang?: LangKey;
   facts?: ArtistFacts;
   /** Refrão do LRCLIB, para a categoria da letra (null sem refrão claro). */
   chorus?: Chorus | null;
   /** Acaba quando se sabe se há verso para a letra (o Whisper corre em segundo plano). */
   lyricCheck?: Promise<void>;
+  /** Acaba quando se sabe (ou não) o total do Spotify. */
+  streamsCheck?: Promise<void>;
 }
 
-export interface HistoryEntry {
+export interface HistoryEntry extends Plays {
   id: string;
   title: string;
   artist: string;

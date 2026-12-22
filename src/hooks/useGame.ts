@@ -7,7 +7,7 @@ import { randInt, sleep, store } from '../lib/util';
 import { player } from '../services/AudioPlayer';
 import { deezer } from '../services/DeezerService';
 import { trackPicker, StaleError } from '../services/TrackPicker';
-import type { Category, CategoryContext, Question } from '../categories/Category';
+import type { Category, CategoryContext, PastSong, Question } from '../categories/Category';
 import { contextFor, sideFor } from '../categories/sides';
 import type { SetStatus } from './useStatus';
 
@@ -55,12 +55,13 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     recentCats: [] as string[], // categorias das últimas rondas, a mais recente primeiro (sorteio variado)
     playId: 0,
     spinId: 0,
+    loadId: 0, // ronda a ser preparada; newGame cancela-a
     stopTimer: 0,
     gen: 0, // sobe sempre que muda algo que afeta a escolha das músicas
     next: null as { gen: number; promise: Promise<Track>; prepared: Promise<Prepared> } | null,
     prefetchTimer: 0,
     played: new Set<string>(store.get<string[]>('played', [])),
-    recent: [] as { artist: string; lang?: Track['lang'] }[],
+    recent: [] as PastSong[],
     pickKey: pickKey(settings),
   }).current;
 
@@ -80,7 +81,9 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
    * e as opções (anos, títulos da IA…). O ecrã mostra na mesma a roleta, que para na categoria pré-sorteada.
    */
   async function prepare(t: Track): Promise<Prepared> {
-    if (t.lyricCheck) await Promise.race([t.lyricCheck, sleep(LYRIC_PREP_MS)]);
+    // Nas playlists o ano resolve-se à parte: esperar por ele aqui deixa sair também a "Cápsula do tempo".
+    const yearCheck = t.yearPromise.then((y) => { t.year = y; }).catch(() => {});
+    await Promise.race([Promise.all([t.lyricCheck, t.streamsCheck, yearCheck]), sleep(LYRIC_PREP_MS)]);
     const s = settingsRef.current;
     const cat = sideFor(s.mode, s.side)?.draw(ctx(), t, Math.random, r.recentCats) ?? null;
     const question = cat ? await Promise.resolve(cat.question(t, ctx())).catch((): Question => ({ ask: cat.ask })) : null;
@@ -192,6 +195,8 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
   // ---------- Rondas ----------
 
   async function nextTrack() {
+    if (r.phase === 'loading') return; // já vem uma a caminho (ex.: o anfitrião carregou duas vezes)
+    const id = ++r.loadId;
     stopClip();
     r.revealed = false;
     setRevealed(false);
@@ -213,6 +218,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       for (let i = 0; !t && i < 5; i++) {
         t = await pick().catch((e) => { if (e instanceof StaleError) return null; throw e; });
       }
+      if (id !== r.loadId) return;
       if (!t) throw new Error('As definições mudaram muitas vezes seguidas. Tenta outra vez.');
       // A categoria sorteia-se depois da música, só entre as que ela permite (ex.: a letra precisa de verso).
       // Pré-sorteada se a preparação acabou e o lado não mudou entretanto; senão, sorteia-se agora.
@@ -232,13 +238,16 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       setClip(null);
       setRound((n) => n + 1);
       r.played.add(t.id);
-      r.recent = [{ artist: t.artists.join(', '), lang: t.lang }, ...r.recent].slice(0, 100);
+      const past: PastSong = { artist: t.artists.join(', '), lang: t.lang, title: t.title, rank: t.rank, streams: t.streams };
+      r.recent = [past, ...r.recent].slice(0, 100);
+      void t.streamsCheck?.then(() => { past.streams = t.streams; }); // o total pode chegar já com a música a tocar
       store.set('played', [...r.played].slice(-3000));
       if (r.category) void r.category.answer(t, ctx()); // adianta pedidos (ex.: grupo ou solo)
       setPhase('ready');
       await playClip();
       prefetch();
     } catch (e) {
+      if (id !== r.loadId) return;
       r.spinId++;
       setSpinning(false);
       if (!r.track) clearCategory();
@@ -266,7 +275,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     }
     setHistory((h) => {
       const next = [{
-        id: t.id, title: t.title, artist: t.artists.join(', '), year: y, image: t.image, link: t.link, lang: t.lang, cat: cat?.key,
+        id: t.id, title: t.title, artist: t.artists.join(', '), year: y, image: t.image, link: t.link, lang: t.lang, cat: cat?.key, rank: t.rank, streams: t.streams,
       }, ...h].slice(0, 200);
       store.set('history', next);
       return next;
@@ -306,6 +315,13 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     clearHistory,
     /** Jogo novo: a contagem das rondas volta ao início (as já tocadas ficam, para não se repetirem). */
     newGame() {
+      if (r.phase === 'loading') { // o jogo acabou enquanto se escolhia a música: já não pode começar a tocar
+        r.loadId++;
+        r.spinId++;
+        setSpinning(false);
+        clearCategory();
+        setPhase(r.track ? 'ready' : 'idle');
+      }
       stopClip();
       setRound(0);
     },

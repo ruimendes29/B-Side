@@ -3,6 +3,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
+    { "source": "/streams/:page([A-Za-z0-9]{22}_songs\\.html)", "destination": "https://kworb.net/spotify/artist/:page" },
     { "source": "/tv", "destination": "/index.html" },
     { "source": "/j", "destination": "/index.html" },
     { "source": "/j/:code", "destination": "/index.html" }
