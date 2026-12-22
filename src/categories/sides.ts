@@ -3,10 +3,11 @@
 // e o lado B é a versão mais apertada (ex.: amarelo = o mais perto no A, ano exato no B).
 // A letra (roxo) está em todos, com peso 2 no sorteio.
 import type { Mode, Settings, SideKey, Track } from '../types';
+import type { CategoryTone } from '../theme/colors';
 import {
-  AgeCategory, AlbumChoiceCategory, AlbumNameCategory, ArtistChoiceCategory, Category, type CategoryContext, ChorusCategory,
-  ClosestYearCategory, ExactYearCategory, HitDuelCategory, HitPodiumCategory, PopularityCategory, SingerCategory, TimeCapsuleCategory,
-  TitleCategory, TitleChoiceCategory,
+  AgeCategory, AlbumChoiceCategory, AlbumNameCategory, ArtistChoiceCategory, Category, type CategoryContext, BiggestHitCategory, ChorusCategory,
+  ClosestYearCategory, EarArtistCategory, EarChoiceCategory, EarTitleCategory, ExactYearCategory, FamousAlbumCategory, HitDuelCategory, HitPodiumCategory, PopularityCategory, SingerCategory, TimeCapsuleCategory,
+  TitleCategory, TitleChoiceCategory, VerseCategory,
 } from './Category';
 
 const PINK = 'pink';
@@ -15,9 +16,10 @@ const BLUE = 'blue';
 const ORANGE = 'orange';
 const PURPLE = 'purple';
 const RED = 'red';
+const TEAL = 'teal';
 
 /** Rondas sem sair a partir das quais o peso de uma categoria deixa de crescer. */
-const MAX_WAIT = 6;
+const MAX_WAIT = 10;
 
 // Instâncias fixas: o sorteio procura a categoria sorteada na lista do lado (indexOf).
 const chorus = new ChorusCategory(PURPLE);
@@ -43,9 +45,12 @@ export class CategorySide {
    * Com a música, só entre as que ela permite. Devolve null se nenhuma servir.
    * `recent`: chaves das últimas categorias (a mais recente primeiro). Para o jogo variar, a última não se repete
    * (se houver outra) e cada uma pesa mais quanto mais rondas passaram desde que saiu (até MAX_WAIT).
+   * `wanted`: cores a preferir, se a música der para alguma (Party: as que faltam ao jogador da vez).
    */
-  draw(ctx: CategoryContext, track: Track | null = null, rng: () => number = Math.random, recent: string[] = []): Category | null {
-    const all = this.categories(ctx).filter((c) => !track || c.isAvailable(track, ctx));
+  draw(ctx: CategoryContext, track: Track | null = null, rng: () => number = Math.random, recent: string[] = [], wanted: readonly CategoryTone[] = []): Category | null {
+    const able = this.categories(ctx).filter((c) => !track || c.isAvailable(track, ctx));
+    const liked = able.filter((c) => wanted.includes(c.tone));
+    const all = liked.length ? liked : able;
     const options = all.length > 1 && recent.length ? all.filter((c) => c.key !== recent[0]) : all;
     const weight = (c: Category) => {
       const since = recent.indexOf(c.key);
@@ -61,20 +66,27 @@ export class CategorySide {
   }
 }
 
-// Rosa: quem canta. Amarelo: ano. Azul: o que aconteceu nesse ano. Laranja: título. Roxo: letra. Vermelho: popularidade.
+// Rosa: quem canta. Amarelo: ano. Azul: o que aconteceu nesse ano. Laranja: título. Roxo: letra. Vermelho: popularidade. Turquesa: ouvido.
 export const SIDES: Record<SideKey, CategorySide> = {
-  beginner: new CategorySide('A', 'Iniciante', [new ArtistChoiceCategory(PINK), closest, capsuleA, new TitleChoiceCategory(ORANGE), chorus, new HitDuelCategory(RED)]),
-  expert: new CategorySide('B', 'Experiente', [new SingerCategory(PINK), exact, capsuleB, new TitleCategory(ORANGE), chorus, podium]),
+  beginner: new CategorySide('A', 'Iniciante', [new ArtistChoiceCategory(PINK), closest, capsuleA, new TitleChoiceCategory(ORANGE), chorus, new HitDuelCategory(RED), new EarArtistCategory('reverse', TEAL), new EarArtistCategory('flash', TEAL)]),
+  expert: new CategorySide('B', 'Experiente', [new SingerCategory(PINK), exact, capsuleB, new TitleCategory(ORANGE), chorus, podium, new EarTitleCategory('reverse', TEAL), new EarTitleCategory('flash', TEAL)]),
 };
 
 // Modo por artista: rosa passa a ser o álbum e laranja a idade do artista; o duelo é com outra música dele.
 export const ARTIST_SIDES: Record<SideKey, CategorySide> = {
-  beginner: new CategorySide('A', 'Iniciante', [new AlbumChoiceCategory(PINK), closest, capsuleA, new AgeCategory(5, ORANGE), chorus, new PopularityCategory(RED)]),
-  expert: new CategorySide('B', 'Experiente', [new AlbumNameCategory(PINK), exact, capsuleB, new AgeCategory(2, ORANGE), chorus, podium]),
+  beginner: new CategorySide('A', 'Iniciante', [new AlbumChoiceCategory(PINK), closest, capsuleA, new AgeCategory(5, ORANGE), chorus, new PopularityCategory(RED), new EarChoiceCategory('reverse', TEAL), new EarChoiceCategory('flash', TEAL)]),
+  expert: new CategorySide('B', 'Experiente', [new AlbumNameCategory(PINK), exact, capsuleB, new AgeCategory(2, ORANGE), chorus, podium, new EarTitleCategory('reverse', TEAL), new EarTitleCategory('flash', TEAL)]),
 };
 
+// Party: uma categoria por cor, ou seja, por queijinho (não há lados).
+export const PARTY_TONES = [PINK, YELLOW, BLUE, ORANGE, PURPLE, RED] as const;
+export const PARTY_SIDE = new CategorySide('P', 'Party', [
+  new FamousAlbumCategory(PINK), closest, new EarChoiceCategory('reverse', BLUE),
+  new EarChoiceCategory('flash', ORANGE, true), new VerseCategory(PURPLE), new BiggestHitCategory(RED),
+]);
+
 /** Lado das categorias para este modo. */
-export const sideFor = (mode: Mode, side: SideKey): CategorySide => (mode === 'artists' ? ARTIST_SIDES : SIDES)[side];
+export const sideFor = (mode: Mode, side: SideKey): CategorySide => (mode === 'party' ? PARTY_SIDE : (mode === 'artists' ? ARTIST_SIDES : SIDES)[side]);
 
 /** Contexto das categorias a partir das definições. */
 export const contextFor = (s: Settings, past: CategoryContext['past'] = []): CategoryContext => ({
@@ -85,7 +97,7 @@ export const contextFor = (s: Settings, past: CategoryContext['past'] = []): Cat
 
 /** Todas as categorias por chave (para o histórico). */
 export function categoryByKey(key: string): Category | undefined {
-  const all = [...Object.values(SIDES), ...Object.values(ARTIST_SIDES)]
+  const all = [...Object.values(SIDES), ...Object.values(ARTIST_SIDES), PARTY_SIDE]
     .flatMap((s) => s.categories({ artistNames: [], decades: [] }));
   return all.find((c) => c.key === key);
 }

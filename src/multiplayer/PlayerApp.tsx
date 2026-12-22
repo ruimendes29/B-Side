@@ -8,23 +8,25 @@ import { GlassCard } from '../components/GlassCard';
 import { CategoriesPanel } from '../components/settings/CategoriesPanel';
 import { SongsPanel } from '../components/settings/SongsPanel';
 import { FamePanel } from '../components/settings/FamePanel';
-import { ArtistsPanel } from '../components/settings/ArtistsPanel';
+import { ArtistSearch, ArtistsPanel } from '../components/settings/ArtistsPanel';
 import { LanguagesPanel } from '../components/settings/LanguagesPanel';
 import { ClipPanel } from '../components/settings/ClipPanel';
 import { Whiteboard } from './Whiteboard';
 import { VotePanel } from './VotePanel';
 import { PlayersPanel } from './PlayersPanel';
+import { Countdown, TeamList, TimeBar, WedgePie } from './PartyBits';
+import { TEAM_NAMES, standing } from './party';
 import { sortPlayers } from './players';
 import { RESULT_DELAY_MS, correctIndex } from './roundCategory';
 import { GearIcon } from '../components/icons';
 import { modals } from '../modals/ModalService';
 import { whisper } from '../services/WhisperService';
 import {
-  type Answer, type Command, type Session, isCode, joinSession, leaveSession, myNameIn, normalizeCode, sendCommand, sendHeard, setHost,
+  type Answer, type Command, type Session, isCode, joinSession, leaveSession, myNameIn, normalizeCode, pickArtist, sendCommand, sendHeard, setHost,
   setSessionSettings, submitAnswer, watchConnection, watchMyAnswer, watchPlayerView,
 } from './session';
 
-type View = Omit<Session, 'answers'>;
+type View = Omit<Session, 'answers' | 'pick'>;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Os mesmos painéis de definições do site. */
@@ -32,7 +34,7 @@ function SettingsPanels({ settings, update, setStatus }: { settings: Settings; u
   return (
     <div className="host-settings">
       <CategoriesPanel settings={settings} update={update} />
-      <SongsPanel settings={settings} update={update} setStatus={setStatus} />
+      <SongsPanel settings={settings} update={update} setStatus={setStatus} tv />
       {settings.mode !== 'playlists' && <FamePanel settings={settings} update={update} />}
       {settings.mode === 'artists' && <ArtistsPanel settings={settings} update={update} setStatus={setStatus} />}
       {settings.mode === 'decades' && <LanguagesPanel settings={settings} update={update} />}
@@ -134,7 +136,7 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
     leaveSession(code).then(backToForm, (err) => setError(message(err)));
   }
 
-  const send = (a: Answer) => { submitAnswer(code, a).catch((err) => setError(message(err))); };
+  const send = (a: Answer) => { submitAnswer(code, a, !!view?.round?.limit).catch((err) => setError(message(err))); };
 
   // Depois de pedir outra música, os botões esperam por ela (ou 12 s, se a TV não encontrar nenhuma).
   const [nextFrom, setNextFrom] = useState<number | null>(null);
@@ -151,7 +153,9 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
 
   // O meu lugar na classificação: vibra quando muda (curto a subir, longo a descer).
   const myScore = (me && view?.scores?.[me]) || 0;
-  const myRank = me && view ? 1 + Object.keys(view.players ?? {}).filter((id) => (view.scores?.[id] ?? 0) > myScore).length : 0;
+  const party = view?.settings?.mode === 'party';
+  const rankOf = (id: string) => standing(view?.scores?.[id], party ? view?.wedges?.[id] : undefined);
+  const myRank = me && view ? 1 + Object.keys(view.players ?? {}).filter((id) => rankOf(id) > rankOf(me)).length : 0;
   const lastRank = useRef(0);
   useEffect(() => {
     if (lastRank.current && myRank && myRank !== lastRank.current) navigator.vibrate?.(myRank < lastRank.current ? [20, 40, 20] : 80);
@@ -231,8 +235,33 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
           <button type="button" className="btn-link" onClick={leave}>Sair do jogo</button>
         </div>
       );
+    } else if (view.turn) {
+      const { player, artist, failed, teams } = view.turn;
+      body = (
+        <div className="player-round">
+          <div className="player-round-head"><span>Ronda {view.turn.n} · {myScore} {myScore === 1 ? 'ponto' : 'pontos'}</span><WedgePie wedges={view.wedges?.[me]} /></div>
+          {teams && <TeamList teams={teams} players={players} />}
+          {artist ? <p className="player-wait"><i className="spinner" aria-hidden="true" />A preparar uma pergunta sobre {artist}…</p>
+            : player === me ? (
+              <>
+                <h1>É a tua vez!</h1>
+                <p className="player-ask">Escolhe um artista. A pergunta vai ser sobre uma música ou um álbum dele.</p>
+                {failed && <p className="status error" role="alert">Não consegui fazer uma pergunta sobre {failed}. Escolhe outro.</p>}
+                <ArtistSearch setStatus={setStatus} onPick={(a) => { pickArtist(code, a).catch((err) => setError(message(err))); }} />
+              </>
+            ) : <p className="player-wait"><i className="spinner" aria-hidden="true" />{view.players?.[player]?.name ?? 'Outro jogador'} está a escolher um artista…</p>}
+        </div>
+      );
     } else if (!round) {
       body = <p className="player-wait"><i className="spinner" aria-hidden="true" />A escolher a primeira música…</p>;
+    } else if (round.countdown) {
+      body = (
+        <div className="player-round player-countdown">
+          <span className="player-cat" style={{ '--cat': round.cat?.color } as React.CSSProperties}>{round.cat?.name}</span>
+          <Countdown />
+          <p className="hint">{round.teams ? `Jogas no ${TEAM_NAMES[round.teams[me]] ?? 'próximo jogo'}: combinem a resposta.` : round.cat?.speed ? 'Conta a rapidez!' : 'Prepara-te…'}</p>
+        </div>
+      );
     } else {
       const cat = round.cat;
       const answerWords = round.revealed && round.answer ? round.answer.split(' ') : null;
@@ -243,6 +272,9 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
       const sent = answer?.round === round.n;
       const picked = sent ? answer.choice : undefined;
       const won = !!round.won?.[me];
+      const points = round.limit ? round.points?.[me] ?? 0 : won ? 1 : 0;
+      const verdict = won || points ? `${won ? 'Certo!' : 'O teu lado ganhou!'}${points ? ` +${points} ${points === 1 ? 'ponto' : 'pontos'}` : ''}`
+        : picked == null ? 'Não respondeste' : 'Não foi desta';
       const miss = picking && cat.picker!.closest && picked != null ? Math.abs(picked - correctIndex(round)) : 0;
       // Respostas dos outros para votar (as minhas não).
       const voteTargets = players.filter(([id]) => id !== me && round.answered?.[id]).map(([id, p]) => ({ id, name: p.name }));
@@ -250,8 +282,10 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
         <div className="player-round">
           <div className="player-round-head">
             <span>Ronda {round.n} · {myScore} {myScore === 1 ? 'ponto' : 'pontos'}</span>
+            {party && <WedgePie wedges={view.wedges?.[me]} />}
             {cat && <span className="player-cat" style={{ '--cat': cat.color } as React.CSSProperties}>{cat.name}</span>}
           </div>
+          {open && round.limit && <TimeBar key={`time${round.n}`} seconds={round.limit} />}
           {cat && <p className="player-ask">{cat.ask}</p>}
           {cat && ((cat.options && !picking) || cat.lyric) && (
             <GlassCard color={cat.color} options={cat.options} revealed={round.revealed} delayMs={RESULT_DELAY_MS}
@@ -265,8 +299,9 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
           {round.revealed ? (
             <div className="player-reveal">
               {cat?.options && !cat.lyric && (
-                <p className={`verdict${won ? ' won' : ''}`}>{won ? 'Certo! +1 ponto' : picked == null ? 'Não respondeste' : 'Não foi desta'}</p>
+                <p className={`verdict${won || points ? ' won' : ''}`}>{verdict}</p>
               )}
+              {round.wedge?.[me] && <p className="verdict won" style={{ background: cat?.color }}>Ganhaste o queijinho!</p>}
               <b className="b-year">{round.year ?? '????'}</b>
               <span>{round.artist} · <i>{round.title}</i></span>
               {round.answer && !choosing && <span>Resposta: <b>{round.answer}</b></span>}
@@ -290,7 +325,11 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
 
     if (view.state === 'playing') {
       const closed = !!round && (round.revealed || !!round.locked);
-      const loading = !round || nextFrom === round.n;
+      const loading = !round || !!round.countdown || nextFrom === round.n;
+      const endButton = (
+        <button type="button" className="btn btn-outline"
+          onClick={() => { if (confirm('Terminar o jogo e mostrar a classificação final na TV?')) command('end'); }}>Terminar</button>
+      );
       body = (
         <>
           {body}
@@ -299,18 +338,23 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
             <PlayersPanel players={players} me={me} host={view.host} scores={view.scores ?? {}} onMakeHost={makeHost} />
             <button type="button" className="btn-link" onClick={leave}>Sair do jogo</button>
           </details>
-          {isHost && (
+          {isHost && view.turn && (
+            <div className="host-controls" role="group" aria-label="Comandos do anfitrião">
+              <button type="button" className="btn btn-outline" disabled={!!view.turn.artist} onClick={() => command('next')}>Passar a vez</button>
+              {endButton}
+            </div>
+          )}
+          {isHost && !view.turn && (
             <div className="host-controls" role="group" aria-label="Comandos do anfitrião">
               {/* Um só botão grande: o passo seguinte da ronda. */}
               <button type="button" className={`btn host-main ${closed ? 'btn-green' : 'host-reveal'}`} disabled={loading} onClick={() => (closed ? next() : command('reveal'))}>
-                {loading ? 'A escolher a música…' : closed ? 'Próxima música' : 'Revelar'}
+                {loading ? 'A escolher a música…' : closed ? (party ? 'Próxima vez' : 'Próxima música') : 'Revelar'}
               </button>
               <button type="button" className="btn btn-outline" disabled={loading} onClick={() => command('play')}>Tocar / parar</button>
               {closed
                 ? <button type="button" className="btn btn-outline" onClick={() => command('reveal')}>Ver a carta</button>
                 : <button type="button" className="btn btn-outline" disabled={loading} onClick={next}>Saltar</button>}
-              <button type="button" className="btn btn-outline"
-                onClick={() => { if (confirm('Terminar o jogo e mostrar a classificação final na TV?')) command('end'); }}>Terminar</button>
+              {endButton}
             </div>
           )}
         </>

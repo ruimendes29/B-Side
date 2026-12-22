@@ -5,7 +5,8 @@ import { MAX_ARTISTS, type UpdateSettings } from '../../hooks/useSettings';
 import type { SetStatus } from '../../hooks/useStatus';
 import { deezer } from '../../services/DeezerService';
 
-export function ArtistsPanel({ settings, update, setStatus }: { settings: Settings; update: UpdateSettings; setStatus: SetStatus }) {
+/** Pesquisa de artistas na Deezer. */
+export function ArtistSearch({ onPick, setStatus }: { onPick: (a: ArtistRef) => void; setStatus: SetStatus }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ArtistRef[] | null>(null);
 
@@ -21,27 +22,34 @@ export function ArtistsPanel({ settings, update, setStatus }: { settings: Settin
     return () => { current = false; clearTimeout(timer); };
   }, [query, setStatus]);
 
-  const add = (a: ArtistRef) => {
-    if (settings.artists.some((x) => x.id === a.id)) return setStatus(`${a.name} já está escolhido.`);
-    if (settings.artists.length >= MAX_ARTISTS) return setStatus(`Podes escolher até ${MAX_ARTISTS} artistas.`);
-    update({ artists: [...settings.artists, { id: a.id, name: a.name }] });
-    setQuery('');
-  };
-
   return (
-    <section className="panel">
-      <h3>Artistas</h3>
+    <>
       <label className="field">Pesquisar artista
         <input type="text" placeholder="Ex.: Xutos & Pontapés" autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)} />
       </label>
       <ul className="artist-results">
         {results?.map((a) => (
-          <li key={a.id}><button type="button" onClick={() => add(a)}>
+          <li key={a.id}><button type="button" onClick={() => { onPick(a); setQuery(''); }}>
             {a.picture && <img src={a.picture} alt="" />}<span>{a.name}</span>
           </button></li>
         ))}
         {results?.length === 0 && <li className="empty">Nenhum artista encontrado.</li>}
       </ul>
+    </>
+  );
+}
+
+export function ArtistsPanel({ settings, update, setStatus }: { settings: Settings; update: UpdateSettings; setStatus: SetStatus }) {
+  const add = (a: ArtistRef) => {
+    if (settings.artists.some((x) => x.id === a.id)) return setStatus(`${a.name} já está escolhido.`);
+    if (settings.artists.length >= MAX_ARTISTS) return setStatus(`Podes escolher até ${MAX_ARTISTS} artistas.`);
+    update({ artists: [...settings.artists, { id: a.id, name: a.name }] });
+  };
+
+  return (
+    <section className="panel">
+      <h3>Artistas</h3>
+      <ArtistSearch onPick={add} setStatus={setStatus} />
       <ul className="blocked">
         {settings.artists.map((a) => (
           <li key={a.id}><span>{a.name}</span>

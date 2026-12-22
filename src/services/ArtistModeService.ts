@@ -3,7 +3,7 @@
 // Deezer mistura álbuns de estúdio com edições de aniversário, ao vivo e compilações, e dá muitas
 // vezes o ano da reedição (ex.: "Contentores" dos Xutos aparecia como 2014 em vez de 1987).
 import type { ArtistRef, Track } from '../types';
-import { cleanTitle, pick } from '../lib/util';
+import { cleanTitle, otherTitles, pick } from '../lib/util';
 import { isGroupType } from '../categories/Category';
 import { deezer, rankThreshold, type DzTrack } from './DeezerService';
 import { musicBrainz, type StudioAlbum } from './MusicBrainzService';
@@ -94,6 +94,7 @@ export class ArtistModeService {
       album: album.title,
       year: album.year, // ano original do álbum de estúdio
       yearPromise: Promise.resolve(album.year),
+      others: otherTitles(t.title, idx.tracks.map((o) => o.title)),
       facts: {
         source: src.name,
         albumName: album.title,

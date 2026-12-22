@@ -21,6 +21,7 @@ export interface DzTrack {
 }
 interface DzPlaylist { id: number; title: string; nb_tracks: number }
 interface DzAlbum { release_date?: string }
+export interface DzArtistAlbum { title: string; fans?: number; record_type?: string }
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 // ---------- Fama relativa ----------
@@ -219,6 +220,11 @@ export class DeezerService {
   /** As músicas mais ouvidas de um artista. */
   async artistTop(artistId: number) {
     return (await this.get<{ data?: DzTrack[] }>(`/artist/${artistId}/top`, { limit: 100 })).data || [];
+  }
+
+  /** Discos de um artista, com o número de fãs de cada um. */
+  async artistAlbums(artistId: number) {
+    return (await this.get<{ data?: DzArtistAlbum[] }>(`/artist/${artistId}/albums`, { limit: 100 })).data || [];
   }
 
   /** Artistas que correspondem à pesquisa. */

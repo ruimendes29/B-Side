@@ -31,7 +31,7 @@ export function loadSettings(saved: Partial<Settings> = store.get<Partial<Settin
   // A escolha do lado das categorias chamava-se 'bingo' nas definições guardadas.
   const { bingo, ...rest } = saved as Partial<Settings> & { bingo?: Settings['side'] };
   const s: Settings = { ...DEFAULTS, ...(bingo ? { side: bingo } : {}), ...rest, ptSplit: true };
-  if (!['decades', 'playlists', 'artists'].includes(s.mode)) s.mode = DEFAULTS.mode;
+  if (!['decades', 'playlists', 'artists', 'party'].includes(s.mode)) s.mode = DEFAULTS.mode;
   s.artists = (Array.isArray(s.artists) ? s.artists : []).filter((a) => a && a.id && a.name);
   if (!(s.fame in FAME)) s.fame = DEFAULTS.fame;
   if (!['beginner', 'expert'].includes(s.side)) s.side = DEFAULTS.side; // 'off' ("Sem categoria") já não existe

@@ -82,7 +82,7 @@ export default function App() {
             <Card {...game} onReveal={actions.reveal} />
             <Progress clip={game.clip} playing={phase === 'playing'} defaultMs={settings.duration * 1000} />
             <Controls phase={phase} hasTrack={!!track} revealed={revealed}
-              onPlay={actions.play} onReplay={actions.replay} onNext={actions.next} onReveal={actions.reveal} />
+              onPlay={actions.play} onReplay={actions.replay} onNext={() => void actions.next()} onReveal={actions.reveal} />
             {revealed && game.year !== undefined && track?.link && (
               <a className="open-link" href={track.link} target="_blank" rel="noopener">Abrir na Deezer ↗</a>
             )}

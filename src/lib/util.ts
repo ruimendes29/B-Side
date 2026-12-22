@@ -72,3 +72,12 @@ export function normalize(s: unknown) {
 }
 
 export const escapeQuery = (s: string) => String(s).replace(/["]/g, '').trim();
+
+/** Títulos limpos, sem repetir edições da mesma música nem a própria `title`. */
+export function otherTitles(title: string, titles: string[]) {
+  const seen = new Set([normalize(cleanTitle(title))]);
+  return titles.map(cleanTitle).filter((t) => {
+    const k = normalize(t);
+    return k && !seen.has(k) && seen.add(k);
+  });
+}

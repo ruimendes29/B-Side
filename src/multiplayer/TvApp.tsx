@@ -19,14 +19,19 @@ import { RESULT_DELAY_MS, type RoundCategory, publicCategory, roundWinners, tall
 import { type Player, nextHost, sortPlayers } from './players';
 import { PlayerName } from './PlayerName';
 import { GameOver, Leaderboard } from './Leaderboard';
+import { Countdown, TeamList, TimeBar, WedgePie } from './PartyBits';
+import { TEAM_NAMES, type Turn, hasWon, limitOf, missingTones, nextPlayer, partyResult, teamsFor } from './party';
+import { PARTY_TONES } from '../categories/sides';
+import { toneVar } from '../theme/colors';
 import {
-  type Answer, type Session, awardPoints, createSession, endSession, joinUrl, lockRound, onCommand, remoteHeard, removePlayer, resetGame,
-  revealRound, setHost, setState, startRound, watchSession,
+  type Answer, type RoundInfo, type Session, awardPoints, awardWedge, createSession, endSession, joinUrl, lockRound, onCommand, remoteHeard, removePlayer, resetGame,
+  revealRound, setHost, setState, setTurn, startRound, watchSession,
 } from './session';
 
 const EMPTY_GRACE_MS = 60_000;
 const HOST_GRACE_MS = 30_000; // anfitrião desligado: tempo para voltar antes de passar o papel a outro
 const AWAY_MS = 10 * 60_000; // jogador desligado: tempo para voltar antes de sair da lista (os pontos ficam guardados)
+const TURN_AWAY_MS = 15_000; // Party: o jogador da vez desligou-se; tempo para voltar antes de passar a vez
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function Lobby({ code, players, host, sound, onSound, error }: {
@@ -61,13 +66,44 @@ function Lobby({ code, players, host, sound, onSound, error }: {
   );
 }
 
+/** Modo Party: quem está a escolher o artista. */
+function TurnScreen({ turn, players, wedges }: { turn: Turn; players: [string, Player][]; wedges: Session['wedges'] }) {
+  const name = players.find(([id]) => id === turn.player)?.[1].name ?? '…';
+  return (
+    <section className="tv-results tv-turn" role="status">
+      <p className="tv-gameover-kicker">Ronda {turn.n}{turn.teams ? ' · em equipa' : ''}</p>
+      <h1>É a vez de {name}</h1>
+      <WedgePie wedges={wedges?.[turn.player]} />
+      <p>Escolhe um artista no telemóvel.</p>
+      {turn.failed && <p className="status error">Não consegui fazer uma pergunta sobre {turn.failed}. Escolhe outro artista.</p>}
+      {turn.teams
+        ? <><TeamList teams={turn.teams} players={players} /><p className="hint">Combinem a resposta e enviem todos: ganha o lado com maior parte a acertar.</p></>
+        : <p className="hint">Se {name} acertar, ganha o queijinho. Se falhar, leva-o quem acertar primeiro.</p>}
+    </section>
+  );
+}
+
+/** Modo Party: quem ganhou o quê nesta ronda. */
+function partyOutcome(round: RoundInfo, players: [string, Player][]) {
+  const { teams } = round;
+  const ids = Object.keys(round.wedge ?? {});
+  if (!ids.length) return 'Ninguém acertou: o queijinho fica na mesa.';
+  if (teams) {
+    const won = [...new Set(ids.map((id) => TEAM_NAMES[teams[id]]))].sort();
+    return `${won.join(' e ')}: queijinho e 2 pontos para todos!`;
+  }
+  const name = players.find(([id]) => id === ids[0])?.[1].name ?? '';
+  return ids[0] === round.player ? `${name} ganha o queijinho!` : `${name} rouba o queijinho!`;
+}
+
 /** Resposta certa da ronda, por baixo dos quadros dos jogadores. */
 interface Solution { year: number | null; artist: string; title: string; category?: { name: string; color: string; answer: string; correct?: number } }
 
 /** Quadro de cada jogador com o nome por baixo e, a aparecer devagar, a resposta certa. */
-function Results({ players, answers, round, cat, solution, votes }: {
+function Results({ players, answers, round, cat, solution, votes, outcome }: {
   players: [string, Player][]; answers: Record<string, Answer>; round: number; cat: RoundCategory | null; solution?: Solution;
   votes?: Session['votes'];
+  outcome?: string;
 }) {
   const answerOf = (id: string) => (answers[id]?.round === round ? answers[id] : undefined);
   // Categorias com opções: em vez dos quadros, as opções com quem escolheu cada uma.
@@ -133,11 +169,19 @@ function Results({ players, answers, round, cat, solution, votes }: {
             </p>
           )}
           <p><b className="tv-solution-year">{solution.year ?? '????'}</b> {solution.artist} · <i>{solution.title}</i></p>
+          {outcome && <p className="tv-outcome">{outcome}</p>}
         </div>
       )}
       <p className="hint">Carrega OK para fechar</p>
     </section>
   );
+}
+
+/** O que o modo Party junta à ronda ao revelar. */
+function partyPatch(round: RoundInfo, right: string[], answers: Session['answers'] = {}): Partial<RoundInfo> {
+  const at = Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, a.at]));
+  const { points, wedge } = partyResult({ right, at, player: round.player, speed: round.cat?.speed, teams: round.teams });
+  return { points, wedge: Object.fromEntries(wedge.map((id) => [id, true as const])) };
 }
 
 export default function TvApp() {
@@ -147,6 +191,7 @@ export default function TvApp() {
   const [error, setError] = useState('');
   const [sound, setSound] = useState(false);
   const [results, setResults] = useState(false);
+  const openedAt = useRef(0); // Party: quando abriram as respostas
   const [gen, setGen] = useState(0); // sobe quando a sessão acaba, para criar outra
 
   // A pergunta da letra precisa do Whisper, que na Google TV (TV Bro, sem WebGPU) é lento demais:
@@ -172,6 +217,7 @@ export default function TvApp() {
   useEffect(() => (code ? watchSession(code, setSession) : undefined), [code]);
 
   const players = sortPlayers(session?.players);
+  const party = settings.mode === 'party';
 
   // OK: acabam as respostas, a carta vira e aparece "Results are in!" com a resposta certa. Outro OK fecha.
   const resultsRef = useRef(false);
@@ -189,7 +235,26 @@ export default function TvApp() {
     void lockRound(code);
     g.actions.reveal();
   }
-  const actions = { ...game.actions, reveal };
+  /** Modo Party: passa a vez. `last`: quem jogou antes (nenhum = começa pelo primeiro a entrar). */
+  function startTurn(n: number, last?: string) {
+    const player = nextPlayer(players, last);
+    if (code && player) void setTurn(code, { player, n, teams: teamsFor(n, players) });
+  }
+
+  /** Próxima música; no modo Party, a vez de outro jogador escolher o artista. */
+  function next() {
+    const s = sessionRef.current;
+    if (!party) { void game.actions.next(); return; }
+    if (!code || s?.state !== 'playing' || s.turn?.artist || game.phase === 'loading') return;
+    if (s.turn) { startTurn(s.turn.n, s.turn.player); return; } // o anfitrião passou a vez
+    game.actions.stop();
+    resultsRef.current = false;
+    setResults(false);
+    if (awardPrevious()) endGame();
+    else startTurn(game.round + 1, s.round?.player);
+  }
+  const begin = () => { if (party) startTurn(1); else next(); };
+  const actions = { ...game.actions, reveal, next, begin };
   useShortcuts(actions);
 
   // Comandos do anfitrião (só o anfitrião pode escrevê-los: database.rules.json).
@@ -200,7 +265,7 @@ export default function TvApp() {
       actionsRef.current.newGame();
       void resetGame(code);
       void setState(code, 'playing');
-      actionsRef.current.next();
+      actionsRef.current.begin();
     } else if (action === 'end') endGame();
     else if (action in actionsRef.current) actionsRef.current[action as 'play' | 'reveal' | 'next' | 'replay']();
   }) : undefined), [code]);
@@ -244,12 +309,22 @@ export default function TvApp() {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const awarded = useRef(0);
-  function awardPrevious() {
+  /** Devolve true se alguém completou os queijinhos (modo Party). */
+  function awardPrevious(): boolean {
     const s = sessionRef.current;
     const prev = s?.round;
-    if (!code || !prev?.revealed || awarded.current >= prev.n) return;
+    if (!code || !prev?.revealed || awarded.current >= prev.n) return false;
     awarded.current = prev.n; // uma vez por ronda (o StrictMode corre os efeitos duas vezes)
-    void awardPoints(code, roundWinners(prev, s?.answers, s?.votes));
+    if (!prev.limit) {
+      void awardPoints(code, Object.fromEntries(roundWinners(prev, s?.answers, s?.votes).map((id) => [id, 1])));
+      return false;
+    }
+    void awardPoints(code, prev.points ?? {});
+    const tone = PARTY_TONES.find((t) => toneVar(t) === prev.cat?.color);
+    const winners = Object.keys(prev.wedge ?? {});
+    if (!tone) return false;
+    void awardWedge(code, winners, tone);
+    return winners.some((id) => hasWon({ ...s?.wedges?.[id], [tone]: true }));
   }
 
   /** O anfitrião terminou: conta a ronda atual (se já foi revelada) e mostra a classificação final. */
@@ -268,8 +343,47 @@ export default function TvApp() {
     if (!game.round) awarded.current = 0; // jogo novo: as rondas voltam a contar do 1
     if (!code || !game.round) return;
     const cat = game.front && !game.front.rolling ? publicCategory(game.front.cat) : null;
-    void startRound(code, { n: game.round, cat, revealed: false });
+    const turn = sessionRef.current?.turn;
+    if (!party || !turn) { void startRound(code, { n: game.round, cat, revealed: false }); return; }
+    // Party: durante o "3, 2, 1" os telemóveis só sabem a categoria; a pergunta e as opções seguem quando acabar.
+    void startRound(code, {
+      n: game.round, cat: cat && { name: cat.name, color: cat.color, ask: '', speed: cat.speed }, revealed: false,
+      countdown: true, limit: limitOf(cat), player: turn.player, teams: turn.teams,
+    });
   }, [code, game.round]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- Modo Party ----------
+
+  // Acabou o "3, 2, 1": segue a pergunta com as opções, para todos ao mesmo tempo.
+  useEffect(() => {
+    if (!code || !party || !game.round || game.countdown || !sessionRef.current?.round?.countdown) return;
+    openedAt.current = Date.now();
+    void revealRound(code, { cat: game.front ? publicCategory(game.front.cat) : null, countdown: null });
+  }, [code, game.countdown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // O jogador da vez escolheu: a TV procura a música. Se não der, volta a pedir-lhe um artista.
+  const turn = session?.state === 'playing' ? session.turn : null;
+  const pickId = session?.pick?.id;
+  const picking = useRef(false);
+  useEffect(() => {
+    const choice = session?.pick;
+    if (!code || !party || !turn || turn.artist || !choice || picking.current) return;
+    picking.current = true;
+    void setTurn(code, { ...turn, artist: choice.name, failed: undefined });
+    void Promise.resolve(game.actions.next({ artist: choice, wanted: turn.teams ? [] : missingTones(session?.wedges?.[turn.player]) })).then((ok) => {
+      picking.current = false;
+      const now = sessionRef.current;
+      if (!ok && now?.state === 'playing' && now.turn?.artist) void setTurn(code, { ...turn, failed: choice.name });
+    });
+  }, [code, party, pickId, turn?.player, turn?.artist]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // O jogador da vez saiu ou desligou-se: a vez passa ao seguinte.
+  const turnAway = !!turn && !turn.artist && (session?.players?.[turn.player]?.offline ?? true);
+  useEffect(() => {
+    if (!turn || !turnAway) return;
+    const timer = window.setTimeout(() => startTurn(turn.n, turn.player), TURN_AWAY_MS);
+    return () => clearTimeout(timer);
+  }, [turnAway, turn?.player]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const answerText = game.answer?.answer;
   useEffect(() => {
@@ -284,21 +398,35 @@ export default function TvApp() {
     const cat = s?.round?.cat ?? null;
     const won = cat?.options ? roundWinners({ revealed: true, n: game.round, answer: answerText, correct, cat }, s?.answers) : [];
     void revealRound(code, {
+      ...(s?.round?.limit ? partyPatch(s.round, won, s.answers) : {}),
       won: won.length ? Object.fromEntries(won.map((id) => [id, true as const])) : null,
       revealed: true, answer: answerText ?? null, correct, year: game.year, title: t.title, artist: t.artists.join(', '),
       answered: answeredIds.length ? Object.fromEntries(answeredIds) : null,
     });
   }, [code, game.round, game.revealed, game.year, answerText]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const round = session?.round?.n === game.round ? session.round : undefined;
+  const round = game.round && session?.round?.n === game.round ? session.round : undefined;
   const answers = session?.answers ?? {};
   // Classificação: pontos guardados + os desta ronda enquanto se vota (ainda podem mudar).
-  const pending = new Set(round && awarded.current < round.n ? roundWinners(round, answers, session?.votes) : []);
-  const board = players.map(([id, p]) => ({ id, name: p.name, offline: p.offline, score: (session?.scores?.[id] ?? 0) + (pending.has(id) ? 1 : 0) }));
+  const pending = new Set(round && awarded.current < round.n ? (round.limit ? Object.keys(round.points ?? {}) : roundWinners(round, answers, session?.votes)) : []);
+  const board = players.map(([id, p]) => ({
+    id, name: p.name, offline: p.offline,
+    score: (session?.scores?.[id] ?? 0) + (pending.has(id) ? round?.limit ? round.points?.[id] ?? 0 : 1 : 0),
+    ...(party ? { wedges: session?.wedges?.[id] ?? {} } : {}),
+  }));
   const hasAnswered = (id: string) => !!round && answers[id]?.round === round.n;
   // Não se espera por quem está desligado.
   const playing = players.filter(([id, p]) => !p.offline || hasAnswered(id));
   const answered = players.filter(([id]) => hasAnswered(id)).length;
+  // Party: a ronda fecha sozinha quando acaba o tempo ou quando já responderam todos os que estão ligados.
+  const open = !!round?.limit && !round.countdown && !round.locked && !round.revealed;
+  const everyone = playing.length > 0 && answered === playing.length;
+  useEffect(() => {
+    if (!open || !round) return;
+    const close = () => { if (!gameRef.current.revealed) reveal(); };
+    const timer = window.setTimeout(close, everyone ? 700 : round.limit! * 1000 - (Date.now() - openedAt.current));
+    return () => clearTimeout(timer);
+  }, [open, round?.n, everyone]); // eslint-disable-line react-hooks/exhaustive-deps
   const ended = session?.state === 'ended';
   const lobby = !ended && session?.state !== 'playing';
   const solution: Solution | undefined = game.revealed && game.year !== undefined && game.track && answerText !== '…'
@@ -316,15 +444,17 @@ export default function TvApp() {
       <main className="tv-main">
         <header className="tv-top">
           <span className="brand-name">B-<b>Side</b></span>
-          <span className="tv-round">Ronda {game.round}</span>
+          <span className="tv-round">Ronda {game.round}{party && game.round > 0 && game.track && ` · ${game.track.artists[0]}`}</span>
           <span className="pill">{code ?? '…'} · {players.length} {players.length === 1 ? 'jogador' : 'jogadores'}</span>
         </header>
         <section className={`tv-stage${game.phase === 'playing' ? ' is-playing' : ''}`}>
-          <Card {...game} onReveal={reveal} />
+          {round?.teams && <TeamList teams={round.teams} players={players} />}
+          <Card {...game} front={game.front && game.countdown ? { cat: { ...game.front.cat, ask: '', options: undefined }, rolling: false } : game.front} onReveal={reveal} />
+          {open && round && <TimeBar key={round.n} seconds={round.limit!} />}
           <Progress clip={game.clip} playing={game.phase === 'playing'} defaultMs={settings.duration * 1000} />
           <Controls phase={game.phase} hasTrack={!!game.track} revealed={game.revealed}
-            onPlay={actions.play} onReplay={actions.replay} onNext={actions.next} onReveal={reveal} />
-          {round && !round.revealed && (
+            onPlay={actions.play} onReplay={actions.replay} onNext={next} onReveal={reveal} />
+          {round && !round.revealed && !round.countdown && (
             <p className="tv-progress">
               <b>{answered === playing.length && answered > 0 ? 'Já responderam todos!' : `Respostas: ${answered}/${playing.length}`}</b>
               {players.map(([id, p]) => <span key={id} className={`chip${hasAnswered(id) ? ' done' : ''}`}><PlayerName id={id} player={p} /></span>)}
@@ -342,9 +472,12 @@ export default function TvApp() {
             onSound={() => { player.unlock(); setSound(true); }} />
         </div>
       )}
+      {turn && !turn.artist && <div className="tv-overlay"><TurnScreen turn={turn} players={players} wedges={session?.wedges} /></div>}
+      {game.countdown && <div className="tv-overlay tv-countdown"><p>{game.front?.cat.name}{game.front?.cat.speed && ' · conta a rapidez'}</p><Countdown /></div>}
       {ended && <div className="tv-overlay"><GameOver rows={board} /></div>}
-      {!lobby && !ended && results && round && (
-        <div className="tv-overlay"><Results players={playing} answers={answers} round={round.n} cat={round.cat} solution={solution} votes={session?.votes} /></div>
+      {!lobby && !ended && results && round && !turn && (
+        <div className="tv-overlay"><Results players={playing} answers={answers} round={round.n} cat={round.cat} solution={solution} votes={session?.votes}
+          outcome={round.limit && round.revealed ? partyOutcome(round, players) : undefined} /></div>
       )}
     </div>
   );

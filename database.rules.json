@@ -12,6 +12,13 @@
           ".write": "auth != null && data.val() === auth.uid && newData.exists()",
           ".validate": "newData.isString() && newData.parent().child('players/' + newData.val()).exists() && newData.parent().child('players/' + newData.val() + '/offline').val() !== true"
         },
+        "pick": {
+          ".write": "auth != null && newData.exists() && root.child('sessions/' + $code + '/turn/player').val() === auth.uid && !root.child('sessions/' + $code + '/turn/artist').exists()",
+          ".validate": "newData.hasChildren(['id', 'name'])",
+          "id": { ".validate": "newData.isNumber()" },
+          "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100" },
+          "$other": { ".validate": false }
+        },
         "players": {
           "$uid": {
             ".write": "auth != null && auth.uid === $uid && root.child('sessions/' + $code + '/tv').exists()",
@@ -27,6 +34,7 @@
             "text": { ".validate": "newData.isString() && newData.val().length <= 300" },
             "drawing": { ".validate": "newData.isString() && newData.val().length <= 300000 && newData.val().beginsWith('data:image/png;base64,')" },
             "choice": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 200" },
+            "at": { ".validate": "newData.val() === now" },
             "$other": { ".validate": false }
           }
         },

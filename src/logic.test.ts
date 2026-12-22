@@ -5,7 +5,10 @@ import { addShare, languageShares, removeShare, setShare } from './lib/shares';
 import { BlockList } from './services/BlockList';
 import { chorusFromLyrics, lyricLines, unheardLine } from './services/LyricsService';
 import { cleanDecoys, decoyPrompt } from './services/TitleDecoyService';
-import { ARTIST_SIDES, SIDES } from './categories/sides';
+import { ARTIST_SIDES, PARTY_SIDE, PARTY_TONES, SIDES } from './categories/sides';
+import { famousAlbums, lesserHits } from './services/PartyService';
+import { wav } from './services/reverseClip';
+import { hasWon, missingTones, nextPlayer, partyResult, standing, teamsFor } from './multiplayer/party';
 import { AgeCategory, ClosestYearCategory, ExactYearCategory, HitPodiumCategory, PopularityCategory, TimeCapsuleCategory } from './categories/Category';
 import { EVENTS } from './categories/events';
 import { shuffle } from './lib/util';
@@ -58,7 +61,7 @@ describe('categories', () => {
     const ctx = { artistNames: ['A'], decades: [] };
     const keys = new Set(Array.from({ length: 50 }, () => ARTIST_SIDES.beginner.draw(ctx, t)!.key));
     expect([...keys].sort()).toEqual(['capsule3', 'closest']);
-    expect(SIDES.beginner.categories(ctx)).toHaveLength(6);
+    expect(SIDES.beginner.categories(ctx)).toHaveLength(8);
   });
   it('keeps the same question per colour, tighter on side B', () => {
     for (const sides of [SIDES, ARTIST_SIDES]) {
@@ -117,9 +120,9 @@ describe('categories', () => {
   it('draws lyrics twice as often as the others', async () => {
     const chorus = { shown: 'a b', hidden: ['c', 'd'] };
     const ctx = { artistNames: [], decades: [] };
-    // Sem músicas anteriores não há pódio: 5 categorias, a letra (última) com peso 2, total 6.
-    expect(SIDES.expert.draw(ctx, track({ chorus }), () => 0.99)!.key).toBe('chorus');
-    expect(SIDES.expert.draw(ctx, track({ chorus }), () => 4.5 / 6)!.key).toBe('chorus');
+    // Sem músicas anteriores não há pódio: 7 categorias, a letra (quinta) com peso 2, total 8.
+    expect(SIDES.expert.draw(ctx, track({ chorus }), () => 5.9 / 8)!.key).toBe('chorus');
+    expect(SIDES.expert.draw(ctx, track({ chorus }), () => 4.1 / 8)!.key).toBe('chorus');
     expect(SIDES.expert.draw(ctx, track({ chorus: null }), () => 0.99)!.key).not.toBe('chorus');
     const q = await SIDES.expert.categories(ctx).find((c) => c.key === 'chorus')!.question(track({ chorus }), ctx);
     expect(q.lyric).toEqual(chorus);
@@ -237,7 +240,7 @@ describe('varied draw', () => {
         recent.unshift(c.key);
       }
       expect(longest.size).toBe(side.categories(ctx).filter((c) => c.isAvailable(t, ctx)).length);
-      for (const gap of longest.values()) expect(gap).toBeLessThan(16); // nenhuma fica 16+ rondas sem sair
+      for (const gap of longest.values()) expect(gap).toBeLessThan(24); // nenhuma fica 24+ rondas sem sair
     }
   });
 });
@@ -297,6 +300,84 @@ describe('multiplayer', () => {
     const pub = publicCategory(view);
     expect(pub).toEqual({ name: 'Completar o refrão', color: 'var(--cat-purple)', ask: '?', lyric: { shown: 'la la', blanks: 2 } });
     expect(JSON.stringify(pub)).not.toContain('loud');
+  });
+});
+
+describe('party', () => {
+  const p = (joinedAt: number, offline?: boolean) => ({ name: `p${joinedAt}`, joinedAt, ...(offline ? { offline } : {}) });
+  const list = sortPlayers({ a: p(1), b: p(2, true), c: p(3), d: p(4), e: p(5) });
+  const facts = { albums: [{ title: 'Best', fans: 9 }, { title: 'X', fans: 3 }, { title: 'Y', fans: 2 }, { title: 'Z', fans: 1 }], lesser: [{ title: 'l1' }, { title: 'l2' }, { title: 'l3' }], source: 'rank' as const, line: 'um verso qualquer aqui' };
+  const full = track({ party: facts, others: ['o1', 'o2', 'o3', 'o4'] });
+  const ctx = { artistNames: [], decades: [] };
+
+  it('has one category per wedge, all with options and the right one among them', async () => {
+    const cats = PARTY_SIDE.categories(ctx);
+    expect(cats.map((c) => c.tone)).toEqual(PARTY_TONES);
+    for (const c of cats) {
+      expect(c.isAvailable(full, ctx)).toBe(true);
+      const { options } = await c.question(full, ctx);
+      const right = c.correctOption(full, options!, await c.answer(full, ctx));
+      expect(options![right]).toBe({ party_album: 'Best', closest: '1987' }[c.key] ?? 'Song');
+    }
+  });
+  it('prefers the colours the player still needs, if the song allows it', () => {
+    for (let i = 0; i < 20; i++) expect(PARTY_SIDE.draw(ctx, full, Math.random, ['party_hit'], ['purple'])!.tone).toBe('purple');
+    expect(PARTY_SIDE.draw(ctx, track(), Math.random, [], ['purple'])!.key).toBe('closest');
+  });
+  it('passes the turn in joining order, skipping who is away', () => {
+    expect(nextPlayer(list)).toBe('a');
+    expect(nextPlayer(list, 'a')).toBe('c');
+    expect(nextPlayer(list, 'e')).toBe('a');
+    expect(nextPlayer(sortPlayers({ a: p(1) }), 'a')).toBe('a');
+    expect(nextPlayer([], 'a')).toBeNull();
+  });
+  it('plays in balanced teams every fourth round, with four or more', () => {
+    expect(teamsFor(3, list)).toBeNull();
+    expect(teamsFor(4, list.slice(0, 4))).toBeNull();
+    expect(Object.values(teamsFor(4, list)!).sort()).toEqual([0, 0, 1, 1]);
+  });
+  it('gives the wedge to the turn player, or to the fastest if they miss', () => {
+    const at = { a: 30, b: 10, c: 20 };
+    expect(partyResult({ right: ['a', 'b', 'c'], at, player: 'a', speed: true })).toEqual({ points: { b: 3, c: 2, a: 1 }, wedge: ['a'] });
+    expect(partyResult({ right: ['c', 'b'], at, player: 'a' })).toEqual({ points: { b: 1, c: 1 }, wedge: ['b'] });
+    expect(partyResult({ right: [], at, player: 'a' })).toEqual({ points: {}, wedge: [] });
+  });
+  it('gives the team round to the side with the larger share right', () => {
+    const teams = { a: 0, b: 0, c: 1 };
+    expect(partyResult({ right: ['a', 'c'], at: {}, teams })).toEqual({ points: { c: 2 }, wedge: ['c'] });
+    expect(partyResult({ right: ['a', 'b', 'c'], at: {}, teams }).wedge).toEqual(['a', 'b', 'c']);
+    expect(partyResult({ right: [], at: {}, teams }).wedge).toEqual([]);
+  });
+  it('ranks by wedges first and wins with all six', () => {
+    expect(standing(1, { pink: true })).toBeGreaterThan(standing(99));
+    const five = { pink: true, yellow: true, blue: true, orange: true, purple: true } as const;
+    expect(missingTones(five)).toEqual(['red']);
+    expect(hasWon(five)).toBe(false);
+    expect(hasWon({ ...five, red: true })).toBe(true);
+  });
+  it('picks a clear most famous studio album, counting editions once', () => {
+    const a = (title: string, fans: number, record_type = 'album') => ({ title, fans, record_type });
+    const discs = [a('Greatest Hits', 999), a('Top', 100), a('Top (Deluxe)', 120), a('Tie', 118), a('S', 500, 'single'), a('X', 50), a('Y', 40)];
+    expect(famousAlbums(discs)).toEqual([]); // sem o empate técnico só ficam dois errados
+    const [best, ...wrong] = famousAlbums([...discs, a('Z', 30)]);
+    expect(best).toEqual({ title: 'Top', fans: 120 });
+    expect(wrong.map((x) => x.title).sort()).toEqual(['X', 'Y', 'Z']);
+  });
+  it('counts a longer edition name as the same album, but not a numbered sequel', () => {
+    const a = (title: string, fans: number) => ({ title, fans, record_type: 'album' });
+    const titles = famousAlbums([a('Led II', 50), a('Led', 90), a('Viva La Vida', 20), a('Viva La Vida or Death', 30), a('Other', 10)]).map((x) => x.title);
+    expect(titles.sort()).toEqual(['Led', 'Led II', 'Other', 'Viva La Vida or Death']);
+  });
+  it('compares hits with one source only', () => {
+    const o = (title: string, rank: number, streams?: number) => ({ title, rank, streams });
+    expect(lesserHits({ rank: 9, streams: 100 }, [o('a', 99, 1), o('b', 99, 2), o('c', 99, 3)]).source).toBe('streams');
+    expect(lesserHits({ rank: 9, streams: 100 }, [o('a', 1, 1), o('b', 2), o('c', 3)]).source).toBe('rank');
+    expect(lesserHits({ rank: 1 }, [o('a', 5)]).lesser).toEqual([]);
+  });
+  it('writes a playable wav', () => {
+    const w = wav(new Float32Array([1, -1, 0]), 44100);
+    expect(w.byteLength).toBe(50);
+    expect([w.getInt16(44, true), w.getInt16(46, true), w.getUint32(40, true)]).toEqual([32767, -32767, 6]);
   });
 });
 

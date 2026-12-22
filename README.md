@@ -41,8 +41,9 @@ Antes de cada música é sorteada uma categoria. Escolhe o lado no início (ou n
 | Laranja | Qual é o título? (4 opções) | Título da música |
 | Roxo | Completar a letra | Completar a letra |
 | Vermelho | Duelo de êxitos: mais ou menos ouvida do que uma música que já tocou? | Pódio: em que lugar fica entre as que já tocaram? |
+| Turquesa | Ao contrário ou Dois segundos: quem canta? (3 opções) | Ao contrário ou Dois segundos: escreve o título |
 
-Cada cor é a mesma pergunta nos dois lados, mais apertada no lado B. A letra sai mais vezes, a última categoria não se repete e as que não saem há mais rondas têm mais hipóteses. O Duelo e o Pódio precisam de músicas já tocadas, por isso não saem logo no início. Os acontecimentos da Cápsula do tempo estão em `src/categories/events.ts`. No Duelo e no Pódio, a pergunta diz a fonte: o **total de sempre no Spotify** (do [kworb.net](https://kworb.net/spotify/), que o atualiza todos os dias; a API do Spotify não dá esse número) ou, se faltar o total de alguma das músicas, o *rank* da **Deezer**, que mede audições recentes. O kworb não tem muitos artistas portugueses antigos. Ao revelar, a carta mostra a resposta certa dessa categoria.
+Cada cor é a mesma pergunta nos dois lados, mais apertada no lado B. A letra sai mais vezes, a última categoria não se repete e as que não saem há mais rondas têm mais hipóteses. O Duelo e o Pódio precisam de músicas já tocadas, por isso não saem logo no início. Em "Ao contrário" o excerto toca de trás para a frente e em "Dois segundos" só se ouve isso; ao revelar, toca normalmente. Os acontecimentos da Cápsula do tempo estão em `src/categories/events.ts`. No Duelo e no Pódio, a pergunta diz a fonte: o **total de sempre no Spotify** (do [kworb.net](https://kworb.net/spotify/), que o atualiza todos os dias; a API do Spotify não dá esse número) ou, se faltar o total de alguma das músicas, o *rank* da **Deezer**, que mede audições recentes. O kworb não tem muitos artistas portugueses antigos. Ao revelar, a carta mostra a resposta certa dessa categoria.
 
 ## Jogar na TV
 
@@ -51,6 +52,27 @@ Abre `/tv` na TV e entra com o telemóvel pelo código. Há sempre um só anfitr
 - **Fechar o browser não tira ninguém do jogo.** O jogador fica como "Desligado", com uma roda a girar no lugar do nome, e volta ao mesmo lugar e aos mesmos pontos quando reabrir. Sai de vez ao fim de 10 minutos, ou logo se carregar em "Sair do jogo".
 - **Passar o anfitrião:** em "Jogadores", o anfitrião carrega em "Tornar anfitrião". Se o anfitrião ficar desligado 30 segundos, passa para o jogador ligado que entrou primeiro.
 - As regras da base de dados estão em `database.rules.json` e publicam-se à mão na consola do Firebase. Publica-as antes de uma versão que as altere.
+
+### Modo Party
+
+O anfitrião escolhe **🎉 Party** em "Músicas", nas definições do jogo no telemóvel. À vez, cada jogador escolhe um artista e **todos** respondem a uma pergunta sobre ele, depois de um "3, 2, 1" e com tempo limitado. Cada cor é um queijinho e ganha quem juntar os 6 primeiro.
+
+| Queijinho | Pergunta (sempre com opções) |
+|---|---|
+| Rosa | O álbum mais famoso (mais fãs na Deezer) · **rapidez** |
+| Amarelo | Em que ano saiu? Ganha quem ficar mais perto |
+| Azul | Ao contrário: que música é? |
+| Laranja | Dois segundos: que música é? · **rapidez** |
+| Roxo | De que música é este verso? (não toca nada) |
+| Vermelho | O maior êxito: qual destas quatro é a mais ouvida? · **rapidez** |
+
+- **Categoria:** é sorteada, de preferência entre as cores que faltam ao jogador da vez.
+- **Pontos:** 1 por acertar; na rapidez, 3 para o primeiro, 2 para o segundo e 1 para os outros. Conta a hora do servidor.
+- **Queijinho:** é do jogador da vez, se acertar. Se falhar, rouba-o quem acertou primeiro.
+- **Equipas:** com 4 ou mais jogadores ligados, de 4 em 4 rondas joga-se Lado A contra Lado B. Ganha o lado com maior parte a acertar (num empate ganham os dois) e todos os seus levam o queijinho e 2 pontos.
+- O anfitrião pode **passar a vez**. Se o jogador da vez se desligar, passa sozinha ao fim de 15 segundos.
+
+As regras estão em `src/multiplayer/party.ts` e os dados das perguntas em `src/services/PartyService.ts`.
 
 ## Escolher as músicas
 
@@ -90,6 +112,7 @@ Em "Músicas", escolhe **Por artista**, pesquisa um ou mais artistas e adiciona-
 | Laranja | Idade do artista (5 anos de margem) | Idade do artista (2 anos de margem) |
 | Roxo | Completar a letra | Completar a letra |
 | Vermelho | Mais ou menos ouvida do que outra música do artista? | Pódio |
+| Turquesa | Ao contrário ou Dois segundos: que música é? (4 opções) | Ao contrário ou Dois segundos: escreve o título |
 
 - As músicas, os excertos e a fama vêm da Deezer (as mais ouvidas de cada artista). Os **álbuns de estúdio**, a sua ordem, o ano original e o número da faixa vêm do **MusicBrainz**, porque a Deezer mistura álbuns de estúdio com edições de aniversário, ao vivo e compilações, e dá muitas vezes o ano da reedição.
 - Só entram músicas que saíram num álbum de estúdio. O ano é o do álbum.

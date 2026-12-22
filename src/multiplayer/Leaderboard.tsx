@@ -3,8 +3,12 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import { PlayerName } from './PlayerName';
+import { WedgePie } from './PartyBits';
+import { type Wedges, standing } from './party';
 
-export interface BoardRow { id: string; name: string; score: number; offline?: boolean }
+export interface BoardRow { id: string; name: string; score: number; offline?: boolean; /** Modo Party. */ wedges?: Wedges }
+
+const rankOf = (r: BoardRow) => standing(r.score, r.wedges);
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -13,8 +17,8 @@ export function Leaderboard({ rows }: { rows: BoardRow[] }) {
   const before = useRef(new Map<string, { y: number; rank: number; score: number }>());
   // Num empate ninguém perde o lugar que já tinha; quem é novo fica por ordem de entrada (sort é estável).
   const was = (id: string) => before.current.get(id)?.rank ?? Infinity;
-  const sorted = [...rows].sort((a, b) => b.score - a.score || was(a.id) - was(b.id));
-  const top = sorted[0]?.score ?? 0;
+  const sorted = [...rows].sort((a, b) => rankOf(b) - rankOf(a) || was(a.id) - was(b.id));
+  const top = sorted[0] ? rankOf(sorted[0]) : 0;
 
   useLayoutEffect(() => {
     const next = new Map<string, { y: number; rank: number; score: number }>();
@@ -49,7 +53,8 @@ export function Leaderboard({ rows }: { rows: BoardRow[] }) {
           <li key={r.id} ref={(el) => { if (el) els.current.set(r.id, el); else els.current.delete(r.id); }}>
             <span className="lb-pos">{i + 1}</span>
             <span className="lb-name"><PlayerName id={r.id} player={r} /></span>
-            {top > 0 && r.score === top && <span className="lb-crown" role="img" aria-label="Primeiro lugar">👑</span>}
+            {r.wedges && <WedgePie wedges={r.wedges} />}
+            {top > 0 && rankOf(r) === top && <span className="lb-crown" role="img" aria-label="Primeiro lugar">👑</span>}
             <b className="lb-score">{r.score}</b>
           </li>
         ))}
@@ -60,9 +65,9 @@ export function Leaderboard({ rows }: { rows: BoardRow[] }) {
 
 /** Fim do jogo (TV): classificação final e confettis a explodir para o vencedor. Empatados no topo ganham todos. */
 export function GameOver({ rows }: { rows: BoardRow[] }) {
-  const sorted = [...rows].sort((a, b) => b.score - a.score);
-  const top = sorted[0]?.score ?? 0;
-  const winners = top > 0 ? sorted.filter((r) => r.score === top).map((r) => r.name) : [];
+  const sorted = [...rows].sort((a, b) => rankOf(b) - rankOf(a));
+  const top = sorted[0] ? rankOf(sorted[0]) : 0;
+  const winners = top > 0 ? sorted.filter((r) => rankOf(r) === top).map((r) => r.name) : [];
 
   useEffect(() => {
     if (!winners.length) return;
@@ -80,12 +85,13 @@ export function GameOver({ rows }: { rows: BoardRow[] }) {
       <h1>{title}</h1>
       <ol className="tv-gameover-list">
         {sorted.map((r, i) => {
-          const place = 1 + sorted.findIndex((o) => o.score === r.score); // empatados no mesmo lugar
+          const place = 1 + sorted.findIndex((o) => rankOf(o) === rankOf(r)); // empatados no mesmo lugar
           return (
-            <li key={r.id} className={top > 0 && r.score === top ? 'winner' : undefined} style={{ '--i': i } as React.CSSProperties}>
+            <li key={r.id} className={top > 0 && rankOf(r) === top ? 'winner' : undefined} style={{ '--i': i } as React.CSSProperties}>
               <span className="lb-pos">{place}</span>
               <span className="lb-name">{r.name}</span>
-              {top > 0 && r.score === top && <span role="img" aria-label="Vencedor">👑</span>}
+              {r.wedges && <WedgePie wedges={r.wedges} />}
+              {top > 0 && rankOf(r) === top && <span role="img" aria-label="Vencedor">👑</span>}
               <b className="lb-score">{r.score} {r.score === 1 ? 'ponto' : 'pontos'}</b>
             </li>
           );

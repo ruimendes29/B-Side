@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-interface Actions { play: () => void; replay: () => void; next: () => void; reveal: () => void }
+interface Actions { play: () => void; replay: () => void; next: () => unknown; reveal: () => void }
 
 /** Atalhos de teclado (e do comando da TV: setas, OK e teclas de media). */
 export function useShortcuts(actions: Actions, onEscape?: () => void) {

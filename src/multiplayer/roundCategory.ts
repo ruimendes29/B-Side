@@ -9,6 +9,7 @@ export interface RoundCategory {
   name: string;
   color: string;
   ask: string;
+  speed?: boolean;
   options?: string[];
   /** Muitas opções (anos, idades): escolhe-se num <select>; ver Question em Category.ts. */
   picker?: Picker;
@@ -19,6 +20,7 @@ export interface RoundCategory {
 export function publicCategory(c: CategoryView): RoundCategory {
   return {
     name: c.name, color: c.color, ask: c.ask,
+    ...(c.speed ? { speed: true } : {}),
     ...(c.options ? { options: c.options } : {}),
     ...(c.picker ? { picker: c.picker } : {}),
     ...(c.lyric ? { lyric: { shown: c.lyric.shown, blanks: c.lyric.hidden.length } } : {}),

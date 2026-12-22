@@ -10,9 +10,10 @@ import {
 import {
   connectDatabaseEmulator, get, getDatabase, increment, onChildAdded, onDisconnect, onValue, push, ref, remove, serverTimestamp, set, update,
 } from 'firebase/database';
-import type { LangKey, Settings } from '../types';
+import type { ArtistRef, LangKey, Settings } from '../types';
 import type { RoundCategory } from './roundCategory';
 import type { Player } from './players';
+import type { Teams, Turn, Wedges } from './party';
 import { app, emulator } from './firebaseApp';
 
 const auth = initializeAuth(app, { persistence: emulator ? browserSessionPersistence : [indexedDBLocalPersistence, browserLocalPersistence] });
@@ -39,10 +40,22 @@ export interface RoundInfo {
   answered?: Record<string, true> | null;
   /** Quem ganhou o ponto, nas categorias com opções (os telemóveis não veem as respostas dos outros). */
   won?: Record<string, true> | null;
+  // ---------- Modo Party ----------
+  /** De quem é a vez. */
+  player?: string;
+  teams?: Teams | null;
+  /** "3, 2, 1": as opções ainda não foram enviadas. */
+  countdown?: boolean | null;
+  /** Segundos para responder. */
+  limit?: number;
+  points?: Record<string, number> | null;
+  /** Quem ganhou o queijinho desta cor. */
+  wedge?: Record<string, true> | null;
 }
 
 /** `choice`: índice da opção escolhida, nas categorias com opções (aí não há quadro). */
-export interface Answer { round: number; text?: string; drawing?: string; choice?: number }
+/** `at`: hora do servidor, para o modo Party saber quem foi mais rápido. */
+export interface Answer { round: number; text?: string; drawing?: string; choice?: number; at?: number }
 
 export interface Session {
   tv: string;
@@ -56,6 +69,10 @@ export interface Session {
   answers?: Record<string, Answer>;
   /** Pontos de cada jogador (só a TV escreve). Sem entrada = 0. */
   scores?: Record<string, number>;
+  /** Modo Party: a vez de quem está a escolher o artista (null durante a pergunta), a escolha e os queijinhos. */
+  turn?: Turn | null;
+  pick?: ArtistRef | null;
+  wedges?: Record<string, Wedges>;
   /** votes[quemVota][emQuem] = true (aprova) / false (rejeita), da ronda atual. */
   votes?: Record<string, Record<string, boolean>>;
   /** Excertos que a TV pede ao telemóvel do anfitrião para ouvir com o Whisper (pergunta da letra). */
@@ -116,8 +133,8 @@ export function watchSession(code: string, cb: (s: Session | null) => void) {
   return onValue(at(code), (snap) => {
     const s: Session | null = snap.val();
     if (s || !last) { last = s ?? last; cb(s); return; }
-    const { tv, state, host, settings, players, round, scores } = last;
-    void set(at(code), plain({ tv, state, host, settings, players, round, scores }))
+    const { tv, state, host, settings, players, round, scores, turn, wedges } = last;
+    void set(at(code), plain({ tv, state, host, settings, players, round, scores, turn, wedges }))
       .then(() => onDisconnect(at(code)).remove());
   });
 }
@@ -134,12 +151,15 @@ export const setHost = (code: string, host: string | null) => set(at(code, 'host
 export const removePlayer = (code: string, id: string) => remove(at(code, `players/${id}`));
 export const setState = (code: string, state: Session['state']) => set(at(code, 'state'), state);
 /** Nova ronda: apaga as respostas e os votos da anterior. */
-export const startRound = (code: string, round: RoundInfo) => update(at(code), { round, answers: null, votes: null });
+export const startRound = (code: string, round: RoundInfo) => update(at(code), { round: plain(round), answers: null, votes: null, turn: null, pick: null });
+/** Modo Party: é a vez deste jogador escolher um artista. */
+export const setTurn = (code: string, turn: Turn) => update(at(code), { turn: plain(turn), pick: null });
 /** Jogo novo: todos com 0 pontos e sem a ronda do jogo anterior. */
-export const resetGame = (code: string) => update(at(code), { scores: null, round: null, answers: null, votes: null });
-/** Um ponto a cada jogador da lista. */
-export const awardPoints = (code: string, uids: string[]) =>
-  uids.length ? update(at(code, 'scores'), Object.fromEntries(uids.map((u) => [u, increment(1)]))) : Promise.resolve();
+export const resetGame = (code: string) => update(at(code), { scores: null, round: null, answers: null, votes: null, turn: null, pick: null, wedges: null });
+export const awardPoints = (code: string, points: Record<string, number>) =>
+  update(at(code, 'scores'), Object.fromEntries(Object.entries(points).map(([u, n]) => [u, increment(n)])));
+export const awardWedge = (code: string, uids: string[], tone: string) =>
+  update(at(code, 'wedges'), Object.fromEntries(uids.map((u) => [`${u}/${tone}`, true])));
 export const revealRound = (code: string, patch: Partial<RoundInfo>) => update(at(code, 'round'), patch);
 export const lockRound = (code: string) => update(at(code, 'round'), { locked: true });
 
@@ -222,7 +242,7 @@ export function watchPlayerView(code: string, cb: (s: Omit<Session, 'answers'> |
   const emit = () => cb(exists ? { ...(view as Session) } : null);
   const subs = [
     onValue(at(code, 'tv'), (s) => { exists = s.exists(); emit(); }),
-    ...(['state', 'host', 'settings', 'players', 'round', 'scores', 'lyricJobs'] as const).map((key) =>
+    ...(['state', 'host', 'settings', 'players', 'round', 'scores', 'lyricJobs', 'turn', 'wedges'] as const).map((key) =>
       onValue(at(code, key), (s) => { (view as Record<string, unknown>)[key] = s.val() ?? undefined; emit(); })),
   ];
   return () => subs.forEach((off) => off());
@@ -235,7 +255,10 @@ export const sendHeard = (code: string, job: string, words: Set<string> | null) 
 /** Só o anfitrião pode (database.rules.json). */
 export const setSessionSettings = (code: string, settings: Settings) => set(at(code, 'settings'), plain(settings));
 export const sendCommand = (code: string, action: Command) => push(at(code, 'commands'), { action });
-export const submitAnswer = async (code: string, answer: Answer) => set(at(code, `answers/${await signIn()}`), answer);
+export const submitAnswer = async (code: string, answer: Answer, timed = false) =>
+  set(at(code, `answers/${await signIn()}`), timed ? { ...answer, at: serverTimestamp() } : answer);
+/** Modo Party: o artista que escolhi, na minha vez. */
+export const pickArtist = (code: string, { id, name }: ArtistRef) => set(at(code, 'pick'), { id, name: name.slice(0, 100) });
 /** Aprovar (true) ou rejeitar (false) as respostas de outros jogadores, de uma vez. */
 export const castVotes = async (code: string, votes: Record<string, boolean>) =>
   update(at(code, `votes/${await signIn()}`), votes);

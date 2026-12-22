@@ -26,6 +26,11 @@ export interface CategoryContext {
 export interface Picker { tolerance: number; closest?: boolean }
 export interface Question { ask: string; options?: string[]; lyric?: Chorus; picker?: Picker }
 
+/** Como se ouve o excerto antes de revelar. Por omissão, normal e com a duração das definições. */
+export interface ClipStyle { reverse?: boolean; seconds?: number; silent?: boolean }
+const REVERSE: ClipStyle = { reverse: true };
+const FLASH: ClipStyle = { seconds: 2 };
+
 export abstract class Category {
   constructor(
     readonly key: string,
@@ -36,6 +41,9 @@ export abstract class Category {
 
   /** Peso no sorteio: 2 sai duas vezes mais do que as outras. */
   readonly weight: number = 1;
+  readonly clip: ClipStyle = {};
+  /** Modo Party: quem acertar primeiro ganha mais pontos. */
+  readonly speed: boolean = false;
 
   /** Cor para CSS (variável --cat-*). */
   get color() { return toneVar(this.tone); }
@@ -156,7 +164,7 @@ const MORE = 'Mais ouvida';
 const LESS = 'Menos ouvida';
 
 /** Diferença de pelo menos 5%: menos do que isso é empate técnico. */
-const clear = (a: number, b: number) => Math.abs(a - b) >= 0.05 * Math.max(a, b);
+export const clear = (a: number, b: number) => Math.abs(a - b) >= 0.05 * Math.max(a, b);
 const compact = new Intl.NumberFormat('pt-PT', { notation: 'compact', compactDisplay: 'long', maximumSignificantDigits: 3 });
 /** Os números para a carta revelada; o rank da Deezer não é um número de audições, por isso não se mostra. */
 const totals = (key: keyof Plays, songs: Plays[]) => (key === 'streams' ? ` (${songs.map((s) => compact.format(s.streams!)).join(' contra ')})` : '');
@@ -234,7 +242,7 @@ export class ChorusCategory extends Category {
 // ---------- Título e artista ----------
 
 export class TitleCategory extends Category {
-  constructor(color: CategoryTone) { super('title', 'Título da música', 'Como se chama a música? Título completo.', color); }
+  constructor(color: CategoryTone, key = 'title', name = 'Título da música', ask = 'Como se chama a música? Título completo.') { super(key, name, ask, color); }
   answer(t: Track) { return t.title; }
 }
 
@@ -255,7 +263,7 @@ export class SingerCategory extends Category {
 
 /** Quem canta, entre três artistas: o certo e dois de músicas já tocadas na mesma língua. */
 export class ArtistChoiceCategory extends Category {
-  constructor(color: CategoryTone) { super('artist_choice', 'Quem canta?', 'Escolhe entre três artistas.', color); }
+  constructor(color: CategoryTone, key = 'artist_choice', name = 'Quem canta?', ask = 'Escolhe entre três artistas.') { super(key, name, ask, color); }
 
   /** Artistas diferentes das últimas músicas tocadas, sem o desta (nem duetos com ele). */
   private others(t: Track, ctx: CategoryContext) {
@@ -284,6 +292,85 @@ export class ArtistChoiceCategory extends Category {
 export function isGroupType(type: string | null): boolean | null {
   if (!type) return null;
   return type !== 'Person' && type !== 'Character'; // Group, Orchestra, Choir
+}
+
+// ---------- Ouvido apurado ----------
+// As perguntas de cima com o excerto ao contrário ou com 2 segundos. Ao revelar toca normalmente (useGame).
+
+const EAR = {
+  reverse: { name: 'Ao contrário', clip: REVERSE, how: 'O excerto toca de trás para a frente.' },
+  flash: { name: 'Dois segundos', clip: FLASH, how: 'Só se ouvem dois segundos.' },
+};
+type Ear = keyof typeof EAR;
+
+export class EarArtistCategory extends ArtistChoiceCategory {
+  override readonly clip: ClipStyle;
+  constructor(ear: Ear, color: CategoryTone) {
+    super(color, `${ear}_artist`, EAR[ear].name, `${EAR[ear].how} Quem canta?`);
+    this.clip = EAR[ear].clip;
+  }
+}
+
+export class EarTitleCategory extends TitleCategory {
+  override readonly clip: ClipStyle;
+  constructor(ear: Ear, color: CategoryTone) {
+    super(color, `${ear}_title`, EAR[ear].name, `${EAR[ear].how} Como se chama a música?`);
+    this.clip = EAR[ear].clip;
+  }
+}
+
+/** Título entre quatro músicas do mesmo artista. */
+abstract class OwnTitleCategory extends Category {
+  isAvailable(t: Track, _ctx: CategoryContext) { return (t.others?.length ?? 0) >= 3; }
+  question(t: Track, _ctx: CategoryContext, rng: () => number = Math.random): Question {
+    return { ask: this.ask, options: shuffle([t.title, ...shuffle(t.others!, rng).slice(0, 3)], rng) };
+  }
+  answer(t: Track) { return t.title; }
+}
+
+export class EarChoiceCategory extends OwnTitleCategory {
+  override readonly clip: ClipStyle;
+  constructor(ear: Ear, color: CategoryTone, override readonly speed = false) {
+    super(`${ear}_choice`, EAR[ear].name, `${EAR[ear].how} Que música é?`, color);
+    this.clip = EAR[ear].clip;
+  }
+}
+
+// ---------- Modo Party ----------
+// Perguntas sobre o artista que o jogador da vez escolheu, sempre com opções. Precisam de track.party.
+
+/** O álbum com mais fãs, entre quatro. */
+export class FamousAlbumCategory extends Category {
+  override readonly speed = true;
+  constructor(color: CategoryTone) { super('party_album', 'O álbum mais famoso', 'Qual destes álbuns tem mais fãs na Deezer?', color); }
+  isAvailable(t: Track) { return t.party?.albums.length === 4; }
+  question(t: Track, _ctx: CategoryContext, rng: () => number = Math.random) {
+    return { ask: `Qual destes álbuns de ${t.artists[0]} tem mais fãs na Deezer?`, options: shuffle(t.party!.albums.map((a) => a.title), rng) };
+  }
+  answer(t: Track) { return `${t.party!.albums[0].title} (fãs: ${compact.format(t.party!.albums[0].fans)})`; }
+  override correctOption(t: Track, options: string[]) { return options.indexOf(t.party!.albums[0].title); }
+}
+
+/** A música mais ouvida, entre quatro do artista. Não toca nada: a que vai tocar ao revelar é a certa. */
+export class BiggestHitCategory extends Category {
+  override readonly speed = true;
+  override readonly clip: ClipStyle = { silent: true };
+  constructor(color: CategoryTone) { super('party_hit', 'O maior êxito', `Qual destas músicas é a mais ouvida? ${HOW}`, color); }
+  isAvailable(t: Track) { return t.party?.lesser.length === 3; }
+  question(t: Track, _ctx: CategoryContext, rng: () => number = Math.random) {
+    const { intro } = SOURCES.find((s) => s.key === t.party!.source)!;
+    return { ask: `${intro} qual destas músicas de ${t.artists[0]} é a mais ouvida?`, options: shuffle([t.title, ...t.party!.lesser.map((x) => x.title)], rng) };
+  }
+  answer(t: Track) { return t.title + (t.party!.source === 'streams' ? ` (audições: ${compact.format(t.streams!)})` : ''); }
+  override correctOption(t: Track, options: string[]) { return options.indexOf(t.title); }
+}
+
+/** De que música é o verso? Também não toca nada antes de revelar. */
+export class VerseCategory extends OwnTitleCategory {
+  override readonly clip: ClipStyle = { silent: true };
+  constructor(color: CategoryTone) { super('party_verse', 'De onde é este verso?', 'De que música é este verso?', color); }
+  override isAvailable(t: Track, ctx: CategoryContext) { return Boolean(t.party?.line) && super.isAvailable(t, ctx); }
+  override question(t: Track, ctx: CategoryContext, rng?: () => number) { return { ...super.question(t, ctx, rng), ask: `De que música é este verso? «${t.party!.line}»` }; }
 }
 
 // ---------- Modo por artista ----------

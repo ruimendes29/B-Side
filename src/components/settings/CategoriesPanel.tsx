@@ -9,7 +9,7 @@ export function CategoriesPanel({ settings, update }: { settings: Settings; upda
   return (
     <section className="panel">
       <h3>Categorias</h3>
-      <Segmented value={settings.side} options={SIDE_OPTIONS} onChange={(side) => update({ side })} />
+      {settings.mode !== 'party' && <Segmented value={settings.side} options={SIDE_OPTIONS} onChange={(side) => update({ side })} />}
       {side && (
         <ul className="cat-list">
           {categories.map((c) => (

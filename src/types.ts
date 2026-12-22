@@ -1,5 +1,5 @@
 export type LangKey = 'en' | 'pt' | 'br' | 'es' | 'fr' | 'it' | 'de';
-export type Mode = 'decades' | 'playlists' | 'artists';
+export type Mode = 'decades' | 'playlists' | 'artists' | 'party';
 export type Fame = 'any' | 'known' | 'hits';
 export type SideChoice = 'beginner' | 'expert';
 export type SideKey = SideChoice;
@@ -48,6 +48,17 @@ export interface ArtistFacts {
   rival: ({ title: string } & Plays) | null;
 }
 
+/** Dados do modo Party (TV): perguntas sobre o artista que o jogador da vez escolheu. */
+export interface PartyFacts {
+  /** O álbum com mais fãs na Deezer e outros três com menos; vazio se não houver que chegue. */
+  albums: { title: string; fans: number }[];
+  /** Três músicas do artista menos ouvidas do que esta, segundo `source`; vazio se não houver. */
+  lesser: ({ title: string } & Plays)[];
+  source: keyof Plays;
+  /** Um verso que não diz o título. */
+  line: string | null;
+}
+
 export interface Track extends Plays {
   id: string;
   deezerId: number;
@@ -63,6 +74,9 @@ export interface Track extends Plays {
   preview: string;
   lang?: LangKey;
   facts?: ArtistFacts;
+  party?: PartyFacts;
+  /** Títulos de outras músicas do mesmo artista (modos por artista e Party), para opções erradas. */
+  others?: string[];
   /** Refrão do LRCLIB, para a categoria da letra (null sem refrão claro). */
   chorus?: Chorus | null;
   /** Acaba quando se sabe se há verso para a letra (o Whisper corre em segundo plano). */

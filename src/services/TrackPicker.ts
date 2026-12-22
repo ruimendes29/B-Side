@@ -1,11 +1,12 @@
 // Escolhe a próxima música conforme as definições (por língua e década, uma playlist ou por artista).
 import type { Settings, Track } from '../types';
-import { cleanTitle, minYear } from '../lib/util';
+import { cleanTitle, minYear, sleep } from '../lib/util';
 import { languages } from '../languages/LanguageService';
 import { deezer, DeezerService } from './DeezerService';
 import { musicBrainz } from './MusicBrainzService';
 import { wikidata } from './WikidataService';
 import { artistMode } from './ArtistModeService';
+import { party } from './PartyService';
 import { BlockList } from './BlockList';
 import { lyrics, unheardLine } from './LyricsService';
 import { whisper } from './WhisperService';
@@ -13,6 +14,8 @@ import { spotifyStreams } from './SpotifyStreamsService';
 
 // Fama: só aceita músicas entre as X% mais ouvidas na Deezer do mesmo grupo.
 export const FAME = { any: 1, known: 0.5, hits: 0.2 } as const;
+
+const YEAR_WAIT_MS = 12_000;
 
 /** As definições mudaram durante a procura: o resultado já não interessa. */
 export class StaleError extends Error {}
@@ -85,6 +88,7 @@ export class TrackPicker {
    */
   async pick(s: Settings, played: Set<string>, skipIds: (string | undefined)[], isStale: () => boolean): Promise<Track> {
     const track = await this.pickTrack(s, played, skipIds, isStale);
+    if (s.mode === 'party') return track; // já traz tudo, e a letra não precisa do Whisper: não toca nada antes
     this.findLyric(track);
     this.findStreams(track);
     return track;
@@ -99,6 +103,12 @@ export class TrackPicker {
     if (s.mode === 'artists') {
       if (!s.artists.length) throw new Error('Escolhe pelo menos um artista nas definições.');
       return artistMode.pickTrack({ artists: s.artists, exclude, blocked, top });
+    }
+
+    if (s.mode === 'party') {
+      const track = await party.pickTrack(s.artists[0], exclude, blocked, top);
+      // Sem resposta a tempo joga-se sem ano: a ronda não pode ficar presa à espera.
+      return { ...track, yearPromise: Promise.race([this.resolveYear(track), sleep(YEAR_WAIT_MS).then(() => null)]) };
     }
 
     if (s.mode === 'playlists') {
