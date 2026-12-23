@@ -838,6 +838,9 @@ kbd {
 .tv-countdown p { margin: 0; font-size: min(6vh, 48px); font-weight: 800; }
 .tv-outcome { font-weight: 800; color: var(--green); }
 .player-countdown { align-items: center; text-align: center; padding-top: 24px; }
+.hum-song { width: 100%; padding: 20px 16px; border-radius: 16px; background: var(--elev-2); text-align: center; display: flex; flex-direction: column; gap: 8px; }
+.hum-song b { font-size: 28px; line-height: 1.2; overflow-wrap: anywhere; }
+.hum-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; }
 .player-round-head { gap: 8px; font-size: 14px; }
 .player-round-head > * { white-space: nowrap; }
 .player-round-head .wedges { width: 28px; height: 28px; }

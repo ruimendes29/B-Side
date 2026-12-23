@@ -63,12 +63,14 @@ O anfitrião escolhe **🎉 Party** em "Músicas", nas definições do jogo no t
 | Amarelo | Em que ano saiu? Ganha quem ficar mais perto |
 | Azul | Ao contrário: que música é? |
 | Laranja | Dois segundos: que música é? · **rapidez** |
+| Laranja | Boca fechada: o jogador da vez cantarola e os outros adivinham a música · **rapidez** |
 | Roxo | De que música é este verso? (não toca nada) |
 | Vermelho | O maior êxito: qual destas quatro é a mais ouvida? · **rapidez** |
 
 - **Categoria:** é sorteada, de preferência entre as cores que faltam ao jogador da vez.
 - **Pontos:** 1 por acertar; na rapidez, 3 para o primeiro, 2 para o segundo e 1 para os outros. Conta a hora do servidor.
 - **Queijinho:** é do jogador da vez, se acertar. Se falhar, rouba-o quem acertou primeiro.
+- **Boca fechada:** a música do artista escolhido aparece só no telemóvel do jogador da vez, que tem de a cantarolar sem abrir a boca. Se não a conhecer, pode trocá-la até 3 vezes. Os outros têm 45 segundos. Se alguém acertar, quem cantarolou ganha 2 pontos, e o queijinho é dele e do primeiro a acertar. Precisa de 2 jogadores ligados e não sai nas rondas de equipa.
 - **Equipas:** com 4 ou mais jogadores ligados, de 4 em 4 rondas joga-se Lado A contra Lado B. Ganha o lado com maior parte a acertar (num empate ganham os dois) e todos os seus levam o queijinho e 2 pontos.
 - O anfitrião pode **passar a vez**. Se o jogador da vez se desligar, passa sozinha ao fim de 15 segundos.
 

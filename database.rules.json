@@ -19,6 +19,12 @@
           "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100" },
           "$other": { ".validate": false }
         },
+        "hum": {
+          "ok": {
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('sessions/' + $code + '/hum/title').exists() && root.child('sessions/' + $code + '/turn/player').val() === auth.uid",
+            ".validate": "newData.isBoolean() && (newData.val() === true || newData.parent().child('left').val() > 0)"
+          }
+        },
         "players": {
           "$uid": {
             ".write": "auth != null && auth.uid === $uid && root.child('sessions/' + $code + '/tv').exists()",

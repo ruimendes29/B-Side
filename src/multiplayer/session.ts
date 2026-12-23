@@ -43,6 +43,8 @@ export interface RoundInfo {
   // ---------- Modo Party ----------
   /** De quem é a vez. */
   player?: string;
+  /** Quem cantarola nesta ronda (não responde). */
+  hummer?: string;
   teams?: Teams | null;
   /** "3, 2, 1": as opções ainda não foram enviadas. */
   countdown?: boolean | null;
@@ -73,6 +75,7 @@ export interface Session {
   turn?: Turn | null;
   pick?: ArtistRef | null;
   wedges?: Record<string, Wedges>;
+  hum?: Hum | null;
   /** votes[quemVota][emQuem] = true (aprova) / false (rejeita), da ronda atual. */
   votes?: Record<string, Record<string, boolean>>;
   /** Excertos que a TV pede ao telemóvel do anfitrião para ouvir com o Whisper (pergunta da letra). */
@@ -80,6 +83,12 @@ export interface Session {
   /** heard[pedido] = palavras ouvidas separadas por espaços ('' = não ouviu o suficiente). */
   heard?: Record<string, string>;
 }
+
+/**
+ * Modo Party: a música a cantarolar. Só o telemóvel de quem cantarola a lê (watchHum), até a ronda acabar.
+ * `left`: trocas que restam; `ok`: a resposta do jogador (false = quer outra).
+ */
+export interface Hum { title: string; left: number; ok?: boolean }
 
 export interface LyricJob { preview: string; lang?: LangKey }
 
@@ -153,9 +162,9 @@ export const setState = (code: string, state: Session['state']) => set(at(code, 
 /** Nova ronda: apaga as respostas e os votos da anterior. */
 export const startRound = (code: string, round: RoundInfo) => update(at(code), { round: plain(round), answers: null, votes: null, turn: null, pick: null });
 /** Modo Party: é a vez deste jogador escolher um artista. */
-export const setTurn = (code: string, turn: Turn) => update(at(code), { turn: plain(turn), pick: null });
+export const setTurn = (code: string, turn: Turn) => update(at(code), { turn: plain(turn), pick: null, hum: null });
 /** Jogo novo: todos com 0 pontos e sem a ronda do jogo anterior. */
-export const resetGame = (code: string) => update(at(code), { scores: null, round: null, answers: null, votes: null, turn: null, pick: null, wedges: null });
+export const resetGame = (code: string) => update(at(code), { scores: null, round: null, answers: null, votes: null, turn: null, pick: null, wedges: null, hum: null });
 export const awardPoints = (code: string, points: Record<string, number>) =>
   update(at(code, 'scores'), Object.fromEntries(Object.entries(points).map(([u, n]) => [u, increment(n)])));
 export const awardWedge = (code: string, uids: string[], tone: string) =>
@@ -185,6 +194,23 @@ export async function remoteHeard(code: string, preview: string, lang?: LangKey,
   } finally {
     void update(at(code), { [`lyricJobs/${id}`]: null, [`heard/${id}`]: null }).catch(() => {});
   }
+}
+
+/**
+ * Modo Party: mostra a música a quem a vai cantarolar e espera pela resposta (true = fica com esta).
+ * Sem resposta a tempo fica esta, para o jogo não parar; também acaba se o jogo recomeçar entretanto (apaga `hum`).
+ */
+export async function offerHum(code: string, hum: Hum, timeoutMs = 45_000): Promise<boolean> {
+  await set(at(code, 'hum'), hum);
+  return new Promise((resolve) => {
+    let off = () => {};
+    const done = (ok: boolean) => { clearTimeout(timer); off(); resolve(ok); };
+    const timer = window.setTimeout(() => done(true), timeoutMs);
+    off = onValue(at(code, 'hum'), (s) => {
+      const ok = s.exists() ? (s.val() as Hum).ok : true;
+      if (ok != null) window.setTimeout(() => done(ok)); // fora do callback, que pode correr antes de haver `off`
+    });
+  });
 }
 
 // ---------- Telemóvel ----------
@@ -259,6 +285,10 @@ export const submitAnswer = async (code: string, answer: Answer, timed = false) 
   set(at(code, `answers/${await signIn()}`), timed ? { ...answer, at: serverTimestamp() } : answer);
 /** Modo Party: o artista que escolhi, na minha vez. */
 export const pickArtist = (code: string, { id, name }: ArtistRef) => set(at(code, 'pick'), { id, name: name.slice(0, 100) });
+/** Modo Party: a música que vou cantarolar. */
+export const watchHum = (code: string, cb: (h: Hum | null) => void) => onValue(at(code, 'hum'), (s) => cb(s.val()));
+/** Fico com esta música (true) ou quero outra (false). */
+export const answerHum = (code: string, ok: boolean) => set(at(code, 'hum/ok'), ok);
 /** Aprovar (true) ou rejeitar (false) as respostas de outros jogadores, de uma vez. */
 export const castVotes = async (code: string, votes: Record<string, boolean>) =>
   update(at(code, `votes/${await signIn()}`), votes);

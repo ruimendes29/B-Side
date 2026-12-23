@@ -15,6 +15,8 @@ export interface CategoryContext {
   decades: number[];
   /** Músicas já tocadas (as mais recentes primeiro): dão opções erradas e adversárias para os duelos. */
   past?: PastSong[];
+  /** Party: há quem cantarole e quem adivinhe (pelo menos dois jogadores e sem equipas). */
+  canHum?: boolean;
 }
 
 /**
@@ -44,6 +46,8 @@ export abstract class Category {
   readonly clip: ClipStyle = {};
   /** Modo Party: quem acertar primeiro ganha mais pontos. */
   readonly speed: boolean = false;
+  /** Modo Party: o jogador da vez cantarola e só os outros respondem. */
+  readonly hum: boolean = false;
 
   /** Cor para CSS (variável --cat-*). */
   get color() { return toneVar(this.tone); }
@@ -371,6 +375,16 @@ export class VerseCategory extends OwnTitleCategory {
   constructor(color: CategoryTone) { super('party_verse', 'De onde é este verso?', 'De que música é este verso?', color); }
   override isAvailable(t: Track, ctx: CategoryContext) { return Boolean(t.party?.line) && super.isAvailable(t, ctx); }
   override question(t: Track, ctx: CategoryContext, rng?: () => number) { return { ...super.question(t, ctx, rng), ask: `De que música é este verso? «${t.party!.line}»` }; }
+}
+
+/** O jogador da vez cantarola a música de boca fechada e os outros adivinham. A TV só a toca ao revelar. */
+export class HumCategory extends OwnTitleCategory {
+  override readonly weight = 2; // partilha o queijinho com outra e nem sempre pode sair
+  override readonly speed = true;
+  override readonly hum = true;
+  override readonly clip: ClipStyle = { silent: true };
+  constructor(color: CategoryTone) { super('party_hum', 'Boca fechada', 'Que música está a ser cantarolada de boca fechada?', color); }
+  override isAvailable(t: Track, ctx: CategoryContext) { return Boolean(ctx.canHum) && super.isAvailable(t, ctx); }
 }
 
 // ---------- Modo por artista ----------

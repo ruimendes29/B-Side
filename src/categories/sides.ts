@@ -6,7 +6,7 @@ import type { Mode, Settings, SideKey, Track } from '../types';
 import type { CategoryTone } from '../theme/colors';
 import {
   AgeCategory, AlbumChoiceCategory, AlbumNameCategory, ArtistChoiceCategory, Category, type CategoryContext, BiggestHitCategory, ChorusCategory,
-  ClosestYearCategory, EarArtistCategory, EarChoiceCategory, EarTitleCategory, ExactYearCategory, FamousAlbumCategory, HitDuelCategory, HitPodiumCategory, PopularityCategory, SingerCategory, TimeCapsuleCategory,
+  ClosestYearCategory, EarArtistCategory, EarChoiceCategory, EarTitleCategory, ExactYearCategory, FamousAlbumCategory, HitDuelCategory, HitPodiumCategory, HumCategory, PopularityCategory, SingerCategory, TimeCapsuleCategory,
   TitleCategory, TitleChoiceCategory, VerseCategory,
 } from './Category';
 
@@ -78,11 +78,11 @@ export const ARTIST_SIDES: Record<SideKey, CategorySide> = {
   expert: new CategorySide('B', 'Experiente', [new AlbumNameCategory(PINK), exact, capsuleB, new AgeCategory(2, ORANGE), chorus, podium, new EarTitleCategory('reverse', TEAL), new EarTitleCategory('flash', TEAL)]),
 };
 
-// Party: uma categoria por cor, ou seja, por queijinho (não há lados).
+// Party: cada cor é um queijinho (não há lados). O laranja tem duas categorias.
 export const PARTY_TONES = [PINK, YELLOW, BLUE, ORANGE, PURPLE, RED] as const;
 export const PARTY_SIDE = new CategorySide('P', 'Party', [
   new FamousAlbumCategory(PINK), closest, new EarChoiceCategory('reverse', BLUE),
-  new EarChoiceCategory('flash', ORANGE, true), new VerseCategory(PURPLE), new BiggestHitCategory(RED),
+  new EarChoiceCategory('flash', ORANGE, true), new HumCategory(ORANGE), new VerseCategory(PURPLE), new BiggestHitCategory(RED),
 ]);
 
 /** Lado das categorias para este modo. */

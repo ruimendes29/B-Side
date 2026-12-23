@@ -22,11 +22,11 @@ import { GearIcon } from '../components/icons';
 import { modals } from '../modals/ModalService';
 import { whisper } from '../services/WhisperService';
 import {
-  type Answer, type Command, type Session, isCode, joinSession, leaveSession, myNameIn, normalizeCode, pickArtist, sendCommand, sendHeard, setHost,
-  setSessionSettings, submitAnswer, watchConnection, watchMyAnswer, watchPlayerView,
+  type Answer, type Command, type Hum, type Session, answerHum, isCode, joinSession, leaveSession, myNameIn, normalizeCode, pickArtist, sendCommand, sendHeard, setHost,
+  setSessionSettings, submitAnswer, watchConnection, watchHum, watchMyAnswer, watchPlayerView,
 } from './session';
 
-type View = Omit<Session, 'answers' | 'pick'>;
+type View = Omit<Session, 'answers' | 'pick' | 'hum'>;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Os mesmos painéis de definições do site. */
@@ -79,6 +79,11 @@ function Picker({ options, sent, onSubmit }: { options: string[]; sent?: number;
   );
 }
 
+/** Modo Party: a música que tenho de cantarolar. */
+const HumSong = ({ title }: { title: string }) => (
+  <div className="hum-song"><span>Cantarola, sem nunca abrir a boca:</span><b>{title}</b></div>
+);
+
 export default function PlayerApp({ initialCode }: { initialCode: string }) {
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState(() => store.get('playerName', ''));
@@ -93,6 +98,13 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
 
   useEffect(() => (me ? watchPlayerView(code, setView) : undefined), [me, code]);
   useEffect(() => (me ? watchMyAnswer(code, me, setAnswer) : undefined), [me, code]);
+  // Só quem cantarola ouve a música: a escolhê-la (a minha vez) e durante a ronda.
+  const humming = !!me && (view?.turn ? view.turn.player === me : view?.round?.hummer === me);
+  const [hum, setHum] = useState<Hum | null>(null);
+  useEffect(() => {
+    if (!humming) { setHum(null); return; }
+    return watchHum(code, setHum);
+  }, [humming, code]);
   useEffect(() => (me ? watchConnection(setOnline) : undefined), [me]);
 
   // Fechou o browser a meio do jogo e voltou: entra logo, sem formulário.
@@ -137,6 +149,8 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
   }
 
   const send = (a: Answer) => { submitAnswer(code, a, !!view?.round?.limit).catch((err) => setError(message(err))); };
+
+  const replyHum = (ok: boolean) => { answerHum(code, ok).catch((err) => setError(message(err))); };
 
   // Depois de pedir outra música, os botões esperam por ela (ou 12 s, se a TV não encontrar nenhuma).
   const [nextFrom, setNextFrom] = useState<number | null>(null);
@@ -241,7 +255,17 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
         <div className="player-round">
           <div className="player-round-head"><span>Ronda {view.turn.n} · {myScore} {myScore === 1 ? 'ponto' : 'pontos'}</span><WedgePie wedges={view.wedges?.[me]} /></div>
           {teams && <TeamList teams={teams} players={players} />}
-          {artist ? <p className="player-wait"><i className="spinner" aria-hidden="true" />A preparar uma pergunta sobre {artist}…</p>
+          {artist && hum ? (
+            <>
+              <HumSong title={hum.title} />
+              <p className="hint">Os outros têm de adivinhar. Não mostres o ecrã a ninguém!</p>
+              <div className="hum-actions">
+                <button type="button" className="btn btn-green" disabled={hum.ok != null} onClick={() => replyHum(true)}>Conheço, começar</button>
+                <button type="button" className="btn btn-outline" disabled={hum.ok != null || !hum.left} onClick={() => replyHum(false)}>Não conheço, trocar ({hum.left})</button>
+              </div>
+              <p className="hint" role="status">{hum.ok === false ? 'A escolher outra música…' : 'Se não escolheres em 45 segundos, começa com esta.'}</p>
+            </>
+          ) : artist ? <p className="player-wait"><i className="spinner" aria-hidden="true" />A preparar uma pergunta sobre {artist}…</p>
             : player === me ? (
               <>
                 <h1>É a tua vez!</h1>
@@ -259,7 +283,8 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
         <div className="player-round player-countdown">
           <span className="player-cat" style={{ '--cat': round.cat?.color } as React.CSSProperties}>{round.cat?.name}</span>
           <Countdown />
-          <p className="hint">{round.teams ? `Jogas no ${TEAM_NAMES[round.teams[me]] ?? 'próximo jogo'}: combinem a resposta.` : round.cat?.speed ? 'Conta a rapidez!' : 'Prepara-te…'}</p>
+          {hum && <HumSong title={hum.title} />}
+          <p className="hint">{humming ? 'Prepara a garganta…' : round.teams ? `Jogas no ${TEAM_NAMES[round.teams[me]] ?? 'próximo jogo'}: combinem a resposta.` : round.cat?.speed ? 'Conta a rapidez!' : 'Prepara-te…'}</p>
         </div>
       );
     } else {
@@ -273,7 +298,8 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
       const picked = sent ? answer.choice : undefined;
       const won = !!round.won?.[me];
       const points = round.limit ? round.points?.[me] ?? 0 : won ? 1 : 0;
-      const verdict = won || points ? `${won ? 'Certo!' : 'O teu lado ganhou!'}${points ? ` +${points} ${points === 1 ? 'ponto' : 'pontos'}` : ''}`
+      const verdict = humming ? (points ? `Adivinharam! +${points} pontos` : 'Ninguém adivinhou')
+        : won || points ? `${won ? 'Certo!' : 'O teu lado ganhou!'}${points ? ` +${points} ${points === 1 ? 'ponto' : 'pontos'}` : ''}`
         : picked == null ? 'Não respondeste' : 'Não foi desta';
       const miss = picking && cat.picker!.closest && picked != null ? Math.abs(picked - correctIndex(round)) : 0;
       // Respostas dos outros para votar (as minhas não).
@@ -286,8 +312,8 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
             {cat && <span className="player-cat" style={{ '--cat': cat.color } as React.CSSProperties}>{cat.name}</span>}
           </div>
           {open && round.limit && <TimeBar key={`time${round.n}`} seconds={round.limit} />}
-          {cat && <p className="player-ask">{cat.ask}</p>}
-          {cat && ((cat.options && !picking) || cat.lyric) && (
+          {humming && !round.revealed ? hum && <HumSong title={hum.title} /> : cat && <p className="player-ask">{cat.ask}</p>}
+          {cat && (!humming || round.revealed) && ((cat.options && !picking) || cat.lyric) && (
             <GlassCard color={cat.color} options={cat.options} revealed={round.revealed} delayMs={RESULT_DELAY_MS}
               correct={round.revealed ? correctIndex(round) : -1}
               picked={picked} onPick={choosing && open ? (i) => void send({ round: round.n, choice: i }) : undefined}
@@ -318,7 +344,7 @@ export default function PlayerApp({ initialCode }: { initialCode: string }) {
             <Whiteboard key={round.n} round={round.n} onSubmit={send} sent={sent} />
           )}
           {sent && open && <p className="hint">Resposta enviada. Podes mudá-la até revelarem.</p>}
-          {choosing && open && !sent && <p className="hint">Toca na tua resposta.</p>}
+          {choosing && open && !sent && !humming && <p className="hint">Toca na tua resposta.</p>}
         </div>
       );
     }

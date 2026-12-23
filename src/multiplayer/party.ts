@@ -10,8 +10,9 @@ const TEAM_EVERY = 4;
 const TEAM_MIN = 4;
 export const TEAM_NAMES = ['Lado A', 'Lado B'];
 const SPEED_POINTS = [3, 2];
-/** Segundos para responder: rapidez, normal e roda de anos (que dá mais trabalho no telemóvel). */
-export const limitOf = (cat: { speed?: boolean; picker?: unknown } | null) => (cat?.picker ? 30 : cat?.speed ? 12 : 20);
+const HUM_POINTS = 2;
+/** Segundos para responder: cantarolar, roda de anos (que dá mais trabalho no telemóvel), rapidez e normal. */
+export const limitOf = (cat: { speed?: boolean; picker?: unknown; hum?: boolean } | null) => (cat?.hum ? 45 : cat?.picker ? 30 : cat?.speed ? 12 : 20);
 
 export type Teams = Record<string, number>;
 export type Wedges = Partial<Record<CategoryTone, true>>;
@@ -51,10 +52,11 @@ export const standing = (score = 0, w?: Wedges) => wedgeCount(w) * 10_000 + scor
  * Pontos e queijinhos de uma ronda. `right`: quem acertou; `at`: quando cada um respondeu (hora do servidor).
  * - Normal: 1 ponto por acertar; na rapidez, 3 para o primeiro, 2 para o segundo e 1 para os outros.
  *   O queijinho é do jogador da vez, se acertou; se falhou, rouba-o quem acertou primeiro.
+ * - A cantarolar (`hummer`): se alguém acertar, o queijinho é de quem cantarolou e do primeiro a acertar, para ninguém ganhar em ficar calado.
  * - Em equipa: ganha a que tiver maior parte dos seus a acertar (num empate ganham as duas): 2 pontos e o queijinho para todos os seus.
  */
-export function partyResult({ right, at, player, speed, teams }: {
-  right: string[]; at: Record<string, number | undefined>; player?: string; speed?: boolean; teams?: Teams | null;
+export function partyResult({ right, at, player, speed, teams, hummer }: {
+  right: string[]; at: Record<string, number | undefined>; player?: string; speed?: boolean; teams?: Teams | null; hummer?: string;
 }): { points: Record<string, number>; wedge: string[] } {
   if (teams) {
     const share = [0, 1].map((team) => {
@@ -65,10 +67,12 @@ export function partyResult({ right, at, player, speed, teams }: {
     const wedge = best ? Object.keys(teams).filter((id) => share[teams[id]] === best) : [];
     return { points: Object.fromEntries(wedge.map((id) => [id, 2])), wedge };
   }
-  const order = [...right].sort((a, b) => (at[a] ?? Infinity) - (at[b] ?? Infinity) || 0);
+  const order = right.filter((id) => id !== hummer).sort((a, b) => (at[a] ?? Infinity) - (at[b] ?? Infinity) || 0);
   const winner = player && right.includes(player) ? player : order[0];
+  const points = Object.fromEntries(order.map((id, i) => [id, speed ? SPEED_POINTS[i] ?? 1 : 1]));
+  if (hummer) return order.length ? { points: { ...points, [hummer]: HUM_POINTS }, wedge: [hummer, order[0]] } : { points, wedge: [] };
   return {
-    points: Object.fromEntries(order.map((id, i) => [id, speed ? SPEED_POINTS[i] ?? 1 : 1])),
+    points,
     wedge: winner ? [winner] : [],
   };
 }

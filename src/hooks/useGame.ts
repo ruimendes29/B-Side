@@ -13,12 +13,19 @@ import { contextFor, sideFor } from '../categories/sides';
 import type { CategoryTone } from '../theme/colors';
 import type { SetStatus } from './useStatus';
 
-export interface CategoryView extends Question { key: string; name: string; color: string; speed?: boolean }
+export interface CategoryView extends Question { key: string; name: string; color: string; speed?: boolean; hum?: boolean }
 /** Modo Party: o artista do jogador da vez e as cores que lhe faltam. */
-export interface Turn { artist: ArtistRef; wanted: CategoryTone[] }
+export interface Turn {
+  artist: ArtistRef;
+  wanted: CategoryTone[];
+  /** Mostra a música a quem a vai cantarolar, que a pode trocar `left` vezes: true = fica esta. Sem isto não se cantarola. */
+  hum?: (t: Track, left: number) => Promise<boolean>;
+}
+/** Quantas vezes se pode trocar a música a cantarolar. */
+const HUM_REROLLS = 3;
 export interface Clip { startedAt: number; durationMs: number }
 
-const view = (c: Category, q: Question = { ask: c.ask }): CategoryView => ({ key: c.key, name: c.name, color: c.color, ...(c.speed ? { speed: true } : {}), ...q });
+const view = (c: Category, q: Question = { ask: c.ask }): CategoryView => ({ key: c.key, name: c.name, color: c.color, ...(c.speed ? { speed: true } : {}), ...(c.hum ? { hum: true } : {}), ...q });
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Só estas definições mudam a escolha das músicas; mudar as outras não descarta a próxima. */
@@ -78,9 +85,9 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
   // Músicas tocadas nesta sessão (mesmo sem revelar) e depois o histórico guardado.
   const ctx = (): CategoryContext => contextFor(settingsRef.current, [...r.recent, ...historyRef.current]);
 
-  const pick = (s = settingsRef.current) => {
+  const pick = (s = settingsRef.current, skip: string[] = []) => {
     const gen = r.gen;
-    return trackPicker.pick(s, r.played, [r.track?.id], () => gen !== r.gen);
+    return trackPicker.pick(s, r.played, [r.track?.id, ...skip], () => gen !== r.gen);
   };
 
   /**
@@ -218,6 +225,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     setStatus('');
     const side = sideFor(s.mode, s.side);
     let spin: Promise<boolean> | null = null;
+    let humming: Category | null = null;
     clearCategory();
 
     const prefetched = r.next?.gen === r.gen ? r.next : null;
@@ -237,12 +245,28 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       // Pré-sorteada se a preparação acabou e o lado não mudou entretanto; senão, sorteia-se agora.
       if (side) {
         const ready = prep && prep.track === t && prep.sideKey === sideKeyOf(s) && prep.cat ? prep : null;
-        const c = ready ? ready.cat! : side.draw(ctx(), t, Math.random, r.recentCats, turn?.wanted);
+        const c = ready ? ready.cat! : side.draw({ ...ctx(), canHum: !!turn?.hum }, t, Math.random, r.recentCats, turn?.wanted);
         if (c) r.recentCats = [c.key, ...r.recentCats].slice(0, 20);
         if (c?.clip.reverse) reverseClip(t.preview).catch(() => {}); // fica pronto durante a roleta
-        if (c) spin = spinCategory(c, side.categories(ctx()), ready?.question ?? c.question(t, ctx()));
+        if (c?.hum) humming = c;
+        // A cantarolar, as opções só se sabem depois de o jogador aceitar a música.
+        if (c) spin = spinCategory(c, side.categories(ctx()), c.hum ? { ask: c.ask } : ready?.question ?? c.question(t, ctx()));
       }
       if (spin && !(await spin)) return false; // outra ronda começou entretanto
+      if (humming && turn?.hum) {
+        const seen = [t.id];
+        for (let left = HUM_REROLLS; ; left--) {
+          const keep = await turn.hum(t, left);
+          if (id !== r.loadId) return false;
+          if (keep || !left) break;
+          const other: Track | null = await pick(s, seen).catch(() => null);
+          if (id !== r.loadId) return false;
+          if (other && humming.isAvailable(other, { ...ctx(), canHum: true })) t = other; // senão fica a mesma
+          seen.push(t.id);
+        }
+        r.question = await humming.question(t, ctx());
+        setFront({ cat: view(humming, r.question), rolling: false });
+      }
       r.track = t;
       r.preview = t.preview;
       r.clipStart = null;

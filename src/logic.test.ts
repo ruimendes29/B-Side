@@ -308,11 +308,11 @@ describe('party', () => {
   const list = sortPlayers({ a: p(1), b: p(2, true), c: p(3), d: p(4), e: p(5) });
   const facts = { albums: [{ title: 'Best', fans: 9 }, { title: 'X', fans: 3 }, { title: 'Y', fans: 2 }, { title: 'Z', fans: 1 }], lesser: [{ title: 'l1' }, { title: 'l2' }, { title: 'l3' }], source: 'rank' as const, line: 'um verso qualquer aqui' };
   const full = track({ party: facts, others: ['o1', 'o2', 'o3', 'o4'] });
-  const ctx = { artistNames: [], decades: [] };
+  const ctx = { artistNames: [], decades: [], canHum: true };
 
-  it('has one category per wedge, all with options and the right one among them', async () => {
+  it('has a category for every wedge, all with options and the right one among them', async () => {
     const cats = PARTY_SIDE.categories(ctx);
-    expect(cats.map((c) => c.tone)).toEqual(PARTY_TONES);
+    expect([...new Set(cats.map((c) => c.tone))]).toEqual(PARTY_TONES);
     for (const c of cats) {
       expect(c.isAvailable(full, ctx)).toBe(true);
       const { options } = await c.question(full, ctx);
@@ -341,6 +341,16 @@ describe('party', () => {
     expect(partyResult({ right: ['a', 'b', 'c'], at, player: 'a', speed: true })).toEqual({ points: { b: 3, c: 2, a: 1 }, wedge: ['a'] });
     expect(partyResult({ right: ['c', 'b'], at, player: 'a' })).toEqual({ points: { b: 1, c: 1 }, wedge: ['b'] });
     expect(partyResult({ right: [], at, player: 'a' })).toEqual({ points: {}, wedge: [] });
+  });
+  it('only hums when there is someone to guess', () => {
+    const hum = PARTY_SIDE.categories(ctx).find((c) => c.hum)!;
+    expect(hum.isAvailable(full, ctx)).toBe(true);
+    expect(hum.isAvailable(full, { ...ctx, canHum: false })).toBe(false);
+  });
+  it('gives the wedge to the hummer and the first to guess, or to nobody', () => {
+    const at = { a: 5, b: 20, c: 10 };
+    expect(partyResult({ right: ['a', 'b', 'c'], at, player: 'a', hummer: 'a', speed: true })).toEqual({ points: { a: 2, c: 3, b: 2 }, wedge: ['a', 'c'] });
+    expect(partyResult({ right: [], at, player: 'a', hummer: 'a', speed: true })).toEqual({ points: {}, wedge: [] });
   });
   it('gives the team round to the side with the larger share right', () => {
     const teams = { a: 0, b: 0, c: 1 };

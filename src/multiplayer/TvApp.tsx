@@ -8,6 +8,7 @@ import { useGame } from '../hooks/useGame';
 import { useStatus } from '../hooks/useStatus';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { loadSettings } from '../hooks/useSettings';
+import type { Track } from '../types';
 import { player } from '../services/AudioPlayer';
 import { whisper } from '../services/WhisperService';
 import { Card } from '../components/Card';
@@ -24,7 +25,7 @@ import { TEAM_NAMES, type Turn, hasWon, limitOf, missingTones, nextPlayer, party
 import { PARTY_TONES } from '../categories/sides';
 import { toneVar } from '../theme/colors';
 import {
-  type Answer, type RoundInfo, type Session, awardPoints, awardWedge, createSession, endSession, joinUrl, lockRound, onCommand, remoteHeard, removePlayer, resetGame,
+  type Answer, type RoundInfo, type Session, awardPoints, awardWedge, createSession, endSession, joinUrl, lockRound, offerHum, onCommand, remoteHeard, removePlayer, resetGame,
   revealRound, setHost, setState, setTurn, startRound, watchSession,
 } from './session';
 
@@ -92,6 +93,7 @@ function partyOutcome(round: RoundInfo, players: [string, Player][]) {
     const won = [...new Set(ids.map((id) => TEAM_NAMES[teams[id]]))].sort();
     return `${won.join(' e ')}: queijinho e 2 pontos para todos!`;
   }
+  if (round.hummer) return `${players.filter(([id]) => ids.includes(id)).map(([, p]) => p.name).join(' e ')} ganham o queijinho!`;
   const name = players.find(([id]) => id === ids[0])?.[1].name ?? '';
   return ids[0] === round.player ? `${name} ganha o queijinho!` : `${name} rouba o queijinho!`;
 }
@@ -180,7 +182,7 @@ function Results({ players, answers, round, cat, solution, votes, outcome }: {
 /** O que o modo Party junta à ronda ao revelar. */
 function partyPatch(round: RoundInfo, right: string[], answers: Session['answers'] = {}): Partial<RoundInfo> {
   const at = Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, a.at]));
-  const { points, wedge } = partyResult({ right, at, player: round.player, speed: round.cat?.speed, teams: round.teams });
+  const { points, wedge } = partyResult({ right, at, player: round.player, speed: round.cat?.speed, teams: round.teams, hummer: round.hummer });
   return { points, wedge: Object.fromEntries(wedge.map((id) => [id, true as const])) };
 }
 
@@ -348,7 +350,8 @@ export default function TvApp() {
     // Party: durante o "3, 2, 1" os telemóveis só sabem a categoria; a pergunta e as opções seguem quando acabar.
     void startRound(code, {
       n: game.round, cat: cat && { name: cat.name, color: cat.color, ask: '', speed: cat.speed }, revealed: false,
-      countdown: true, limit: limitOf(cat), player: turn.player, teams: turn.teams,
+      countdown: true, limit: limitOf(game.front?.cat ?? null), player: turn.player, teams: turn.teams,
+      hummer: game.front?.cat.hum ? turn.player : undefined,
     });
   }, [code, game.round]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -370,7 +373,12 @@ export default function TvApp() {
     if (!code || !party || !turn || turn.artist || !choice || picking.current) return;
     picking.current = true;
     void setTurn(code, { ...turn, artist: choice.name, failed: undefined });
-    void Promise.resolve(game.actions.next({ artist: choice, wanted: turn.teams ? [] : missingTones(session?.wedges?.[turn.player]) })).then((ok) => {
+    // Cantarolar: precisa de quem adivinhe e não se joga em equipa.
+    const hum = turn.teams || players.filter(([, p]) => !p.offline).length < 2 ? undefined : (t: Track, left: number) => {
+      setStatus(`${session?.players?.[turn.player]?.name ?? 'O jogador da vez'} está a ver no telemóvel a música que vai cantarolar…`);
+      return offerHum(code, { title: t.title, left }).finally(() => setStatus(''));
+    };
+    void Promise.resolve(game.actions.next({ artist: choice, wanted: turn.teams ? [] : missingTones(session?.wedges?.[turn.player]), hum })).then((ok) => {
       picking.current = false;
       const now = sessionRef.current;
       if (!ok && now?.state === 'playing' && now.turn?.artist) void setTurn(code, { ...turn, failed: choice.name });
@@ -378,7 +386,8 @@ export default function TvApp() {
   }, [code, party, pickId, turn?.player, turn?.artist]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // O jogador da vez saiu ou desligou-se: a vez passa ao seguinte.
-  const turnAway = !!turn && !turn.artist && (session?.players?.[turn.player]?.offline ?? true);
+  const turnPlayer = turn ? session?.players?.[turn.player] : undefined; // ligado = sem `offline`
+  const turnAway = !!turn && !turn.artist && (!turnPlayer || !!turnPlayer.offline);
   useEffect(() => {
     if (!turn || !turnAway) return;
     const timer = window.setTimeout(() => startTurn(turn.n, turn.player), TURN_AWAY_MS);
@@ -415,9 +424,10 @@ export default function TvApp() {
     ...(party ? { wedges: session?.wedges?.[id] ?? {} } : {}),
   }));
   const hasAnswered = (id: string) => !!round && answers[id]?.round === round.n;
-  // Não se espera por quem está desligado.
-  const playing = players.filter(([id, p]) => !p.offline || hasAnswered(id));
-  const answered = players.filter(([id]) => hasAnswered(id)).length;
+  // Não se espera por quem está desligado nem por quem cantarola.
+  const guessers = players.filter(([id]) => id !== round?.hummer);
+  const playing = guessers.filter(([id, p]) => !p.offline || hasAnswered(id));
+  const answered = guessers.filter(([id]) => hasAnswered(id)).length;
   // Party: a ronda fecha sozinha quando acaba o tempo ou quando já responderam todos os que estão ligados.
   const open = !!round?.limit && !round.countdown && !round.locked && !round.revealed;
   const everyone = playing.length > 0 && answered === playing.length;
@@ -457,7 +467,7 @@ export default function TvApp() {
           {round && !round.revealed && !round.countdown && (
             <p className="tv-progress">
               <b>{answered === playing.length && answered > 0 ? 'Já responderam todos!' : `Respostas: ${answered}/${playing.length}`}</b>
-              {players.map(([id, p]) => <span key={id} className={`chip${hasAnswered(id) ? ' done' : ''}`}><PlayerName id={id} player={p} /></span>)}
+              {guessers.map(([id, p]) => <span key={id} className={`chip${hasAnswered(id) ? ' done' : ''}`}><PlayerName id={id} player={p} /></span>)}
             </p>
           )}
           <p className={`status${status.kind === 'error' ? ' error' : ''}`} role="status" aria-live="polite">{status.text}</p>
