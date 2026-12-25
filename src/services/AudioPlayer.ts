@@ -4,6 +4,8 @@ const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAA
 export class AudioPlayer {
   private readonly audio = new Audio();
   private unlocked = false;
+  /** Excertos já descarregados (link -> blob): tocam sem esperar pela rede. Só o atual e o próximo. */
+  private readonly ready = new Map<string, string>();
 
   constructor() {
     this.audio.preload = 'auto';
@@ -17,8 +19,27 @@ export class AudioPlayer {
     this.audio.play().catch(() => {});
   }
 
-  async play(url: string, startSeconds: number) {
+  /** Descarrega o excerto antes de ser preciso. Se falhar, `play` usa o link. */
+  async preload(url: string) {
+    if (this.ready.has(url)) return;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return;
+      const blob = URL.createObjectURL(await res.blob());
+      if (this.ready.has(url)) { URL.revokeObjectURL(blob); return; } // dois pedidos ao mesmo tempo
+      this.ready.set(url, blob);
+      for (const [old, oldBlob] of this.ready) {
+        if (this.ready.size <= 2) break;
+        if (oldBlob === this.audio.src) continue; // está a tocar
+        URL.revokeObjectURL(oldBlob);
+        this.ready.delete(old);
+      }
+    } catch { /* sem rede: play tenta outra vez */ }
+  }
+
+  async play(link: string, startSeconds: number) {
     const { audio } = this;
+    const url = this.ready.get(link) ?? link;
     if (audio.src !== url) {
       audio.src = url;
       await new Promise<void>((resolve, reject) => {

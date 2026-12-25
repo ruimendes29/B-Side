@@ -1,7 +1,9 @@
 // Classificação na TV (à esquerda): coroa no primeiro lugar e, quando alguém sobe ou desce,
 // a linha desliza para o lugar novo (FLIP) com um "solavanco" e uma cor rápida (verde a subir, vermelho a descer).
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
+import { reducedMotion } from '../lib/util';
+import { CrownIcon } from '../components/icons';
 import { PlayerName } from './PlayerName';
 import { WedgePie } from './PartyBits';
 import { type Wedges, standing } from './party';
@@ -10,9 +12,8 @@ export interface BoardRow { id: string; name: string; score: number; offline?: b
 
 const rankOf = (r: BoardRow) => standing(r.score, r.wedges);
 
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-export function Leaderboard({ rows }: { rows: BoardRow[] }) {
+/** Com memo pelo conteúdo: `rows` é uma lista nova em cada render da TV, e medir as linhas obriga a calcular o layout. */
+export const Leaderboard = memo(function Leaderboard({ rows }: { rows: BoardRow[] }) {
   const els = useRef(new Map<string, HTMLLIElement>());
   const before = useRef(new Map<string, { y: number; rank: number; score: number }>());
   // Num empate ninguém perde o lugar que já tinha; quem é novo fica por ordem de entrada (sort é estável).
@@ -28,7 +29,7 @@ export function Leaderboard({ rows }: { rows: BoardRow[] }) {
       const y = el.offsetTop; // sem transformações, ao contrário de getBoundingClientRect
       next.set(r.id, { y, rank, score: r.score });
       const old = before.current.get(r.id);
-      if (!old || reduced()) return;
+      if (!old || reducedMotion()) return;
       if (old.y !== y) {
         el.animate([{ transform: `translateY(${old.y - y}px)` }, { transform: 'none' }],
           { duration: 600, easing: 'cubic-bezier(.3, 1.35, .5, 1)' });
@@ -54,17 +55,17 @@ export function Leaderboard({ rows }: { rows: BoardRow[] }) {
             <span className="lb-pos">{i + 1}</span>
             <span className="lb-name"><PlayerName id={r.id} player={r} /></span>
             {r.wedges && <WedgePie wedges={r.wedges} />}
-            {top > 0 && rankOf(r) === top && <span className="lb-crown" role="img" aria-label="Primeiro lugar">👑</span>}
+            {top > 0 && rankOf(r) === top && <span className="lb-crown" role="img" aria-label="Primeiro lugar"><CrownIcon /></span>}
             <b className="lb-score">{r.score}</b>
           </li>
         ))}
       </ol>
     </section>
   );
-}
+}, (a, b) => JSON.stringify(a) === JSON.stringify(b));
 
 /** Fim do jogo (TV): classificação final e confettis a explodir para o vencedor. Empatados no topo ganham todos. */
-export function GameOver({ rows }: { rows: BoardRow[] }) {
+export function GameOver({ rows, phone }: { rows: BoardRow[]; phone?: boolean }) {
   const sorted = [...rows].sort((a, b) => rankOf(b) - rankOf(a));
   const top = sorted[0] ? rankOf(sorted[0]) : 0;
   const winners = top > 0 ? sorted.filter((r) => rankOf(r) === top).map((r) => r.name) : [];
@@ -80,7 +81,7 @@ export function GameOver({ rows }: { rows: BoardRow[] }) {
 
   const title = !winners.length ? 'Ninguém pontuou' : winners.length === 1 ? `Ganhou ${winners[0]}!` : `Empate: ${winners.join(' e ')}!`;
   return (
-    <section className="tv-results tv-gameover" role="dialog" aria-label="Fim do jogo">
+    <section className="tv-results tv-gameover" role={phone ? undefined : 'dialog'} aria-label="Fim do jogo">
       <p className="tv-gameover-kicker">Fim do jogo</p>
       <h1>{title}</h1>
       <ol className="tv-gameover-list">
@@ -91,13 +92,13 @@ export function GameOver({ rows }: { rows: BoardRow[] }) {
               <span className="lb-pos">{place}</span>
               <span className="lb-name">{r.name}</span>
               {r.wedges && <WedgePie wedges={r.wedges} />}
-              {top > 0 && rankOf(r) === top && <span role="img" aria-label="Vencedor">👑</span>}
+              {top > 0 && rankOf(r) === top && <span className="lb-crown" role="img" aria-label="Vencedor"><CrownIcon /></span>}
               <b className="lb-score">{r.score} {r.score === 1 ? 'ponto' : 'pontos'}</b>
             </li>
           );
         })}
       </ol>
-      <p className="hint">Carrega OK para fechar · o anfitrião começa um jogo novo no telemóvel</p>
+      {!phone && <p className="hint">Carrega OK para fechar · o anfitrião começa um jogo novo no telemóvel</p>}
     </section>
   );
 }

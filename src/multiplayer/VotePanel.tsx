@@ -1,6 +1,7 @@
 // Depois de revelar: cada jogador aprova ou rejeita as respostas dos outros (que vê na TV).
 // Cartão de vidro como o das opções: nome em pílula e ✓/✗ em cada linha, "Aprovar todos"/"Rejeitar todos" no topo.
 import { useEffect, useState } from 'react';
+import { CheckIcon, CloseIcon } from '../components/icons';
 import { castVotes, watchMyVotes } from './session';
 
 interface Props {
@@ -41,9 +42,9 @@ export function VotePanel({ code, me, targets, color, onError }: Props) {
             <span className="vote-pill vote-name">{t.name}</span>
             <span className="vote-actions">
               <button type="button" className="vote-icon yes" aria-pressed={mine[t.id] === true}
-                aria-label={`Aprovar a resposta de ${t.name}`} onClick={() => vote({ [t.id]: true })}>✓</button>
+                aria-label={`Aprovar a resposta de ${t.name}`} onClick={() => vote({ [t.id]: true })}><CheckIcon /></button>
               <button type="button" className="vote-icon no" aria-pressed={mine[t.id] === false}
-                aria-label={`Rejeitar a resposta de ${t.name}`} onClick={() => vote({ [t.id]: false })}>✕</button>
+                aria-label={`Rejeitar a resposta de ${t.name}`} onClick={() => vote({ [t.id]: false })}><CloseIcon /></button>
             </span>
           </li>
         ))}

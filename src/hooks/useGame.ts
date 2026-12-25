@@ -3,11 +3,12 @@
 // (playId, spinId) e a música pré-carregada guarda a "geração" das definições com que foi escolhida.
 import { useEffect, useRef, useState } from 'react';
 import type { ArtistRef, HistoryEntry, Phase, Settings, Track } from '../types';
-import { randInt, sleep, store } from '../lib/util';
+import { coverSize, randInt, reducedMotion, sleep, store } from '../lib/util';
 import { player } from '../services/AudioPlayer';
 import { reverseClip } from '../services/reverseClip';
 import { deezer } from '../services/DeezerService';
 import { trackPicker, StaleError } from '../services/TrackPicker';
+import { TrackPool } from '../services/TrackPool';
 import type { Category, CategoryContext, PastSong, Question } from '../categories/Category';
 import { contextFor, sideFor } from '../categories/sides';
 import type { CategoryTone } from '../theme/colors';
@@ -29,18 +30,31 @@ const view = (c: Category, q: Question = { ask: c.ask }): CategoryView => ({ key
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Só estas definições mudam a escolha das músicas; mudar as outras não descarta a próxima. */
-const pickKey = (s: Settings) => JSON.stringify([s.mode, s.decades, s.languages, s.dzPlaylist, s.artists, s.noRepeat, s.blockedArtists, s.fame]);
+const pickKey = (s: Settings) => JSON.stringify([
+  s.mode, s.decades, Object.entries(s.languages).sort(), // o Firebase devolve as chaves por outra ordem
+  s.dzPlaylist, s.artists.map((a) => a.id), s.noRepeat, s.blockedArtists, s.fame,
+]);
 
 /** Durante a ronda anterior, quanto se espera no máximo pela verificação da letra (Whisper) antes de pré-sortear. */
 const LYRIC_PREP_MS = 45_000;
-/** Ao passar à música seguinte, quanto se espera no máximo pela preparação; depois sorteia-se logo. */
-const PREP_WAIT_MS = 4000;
+/** Ao passar à música seguinte, quanto se espera no máximo pela preparação (com a roleta já a rodar); depois sorteia-se logo. */
+const PREP_WAIT_MS = 1500;
+/** Categoria escolhida pelo anfitrião: quantas músicas se experimentam até uma dar para ela, e quanto se espera por isso. */
+const CHOICE_TRIES = 6;
+const CHOICE_WAIT_MS = 8000;
+/** Roleta: passo enquanto ainda se escolhe a música; depois trava durante SPIN_MS até parar na categoria. */
+const SPIN_WAIT_STEP_MS = 110;
+const SPIN_MIN_STEP_MS = 45;
+const SPIN_MS = 1000;
 /** Modo Party: "3, 2, 1" antes de abrir as respostas. */
 export const COUNTDOWN_S = 3;
 
 /** Próxima ronda preparada durante a anterior: música, categoria já sorteada e pergunta (com as opções). */
 interface Prepared { track: Track; sideKey: string; cat: Category | null; question: Question | null }
-const sideKeyOf = (s: Settings) => `${s.mode}:${s.side}`;
+/** Categoria sorteada para a música (null se nenhuma servir). */
+interface Draw { track: Track; cat: Category | null; question: Question | Promise<Question>; chosen?: boolean }
+interface Next { gen: number; promise: Promise<Track>; prepared: Promise<Prepared> }
+const sideKeyOf = (s: Settings) => `${s.mode}:${s.side}:${s.nextCategory ?? ''}`;
 
 export function useGame(settings: Settings, setStatus: SetStatus) {
   const [phase, setPhaseState] = useState<Phase>('idle');
@@ -58,7 +72,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const r = useRef({
+  const [r] = useState(() => ({ // com função: useRef lia as listas do localStorage em cada render
     phase: 'idle' as Phase,
     track: null as Track | null,
     preview: '',
@@ -72,12 +86,15 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     loadId: 0, // ronda a ser preparada; newGame cancela-a
     stopTimer: 0,
     gen: 0, // sobe sempre que muda algo que afeta a escolha das músicas
-    next: null as { gen: number; promise: Promise<Track>; prepared: Promise<Prepared> } | null,
+    next: null as Next | null,
+    prepId: 0, // preparação atual; as anteriores param
+    choice: settings.nextCategory,
     prefetchTimer: 0,
     played: new Set<string>(store.get<string[]>('played', [])),
     recent: [] as PastSong[],
     pickKey: pickKey(settings),
-  }).current;
+  }));
+  const [pool] = useState(() => new TrackPool(r.pickKey, settings.noRepeat ? r.played : new Set()));
 
   const setPhase = (p: Phase) => { r.phase = p; setPhaseState(p); };
   const historyRef = useRef(history);
@@ -87,30 +104,91 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
 
   const pick = (s = settingsRef.current, skip: string[] = []) => {
     const gen = r.gen;
-    return trackPicker.pick(s, r.played, [r.track?.id, ...skip], () => gen !== r.gen);
+    return trackPicker.pick(s, r.played, [r.track?.id, ...pool.ids, ...skip], () => gen !== r.gen);
   };
 
   /**
    * Prepara a ronda seguinte enquanto se joga esta: espera pela verificação da letra e sorteia já a categoria
    * e as opções (anos, títulos da IA…). O ecrã mostra na mesma a roleta, que para na categoria pré-sorteada.
    */
-  async function prepare(t: Track): Promise<Prepared> {
-    // Nas playlists o ano resolve-se à parte: esperar por ele aqui deixa sair também a "Cápsula do tempo".
-    const yearCheck = t.yearPromise.then((y) => { t.year = y; }).catch(() => {});
-    await Promise.race([Promise.all([t.lyricCheck, t.streamsCheck, yearCheck]), sleep(LYRIC_PREP_MS)]);
+  async function prepare(next: Next): Promise<Prepared> {
+    const id = ++r.prepId;
+    const first = await next.promise;
+    let t = first;
+    let cat = chosenCategory();
+    await checked(first, cat);
+    if (cat) {
+      // Procura uma música que dê para a categoria escolhida (ex.: a letra precisa de um verso que não se ouça).
+      const tried: Track[] = [];
+      while (!cat.isAvailable(t, ctx()) && tried.length < CHOICE_TRIES) {
+        tried.push(t);
+        const other = await upcoming(tried.map((x) => x.id)).catch(() => null);
+        if (other) await checked(other, cat);
+        if (id !== r.prepId) { // a escolha mudou ou a ronda começou: `first` já tem dono
+          pool.giveBack([...tried, ...(other ? [other] : [])].filter((x) => x !== first));
+          return { track: first, sideKey: '', cat: null, question: null };
+        }
+        if (!other) break;
+        t = other;
+      }
+      if (!cat.isAvailable(t, ctx())) {
+        pool.giveBack([...new Set([...tried, t])].filter((x) => x !== first));
+        t = first;
+        cat = null; // nenhuma serviu: sorteia-se
+      } else if (t !== first) {
+        pool.giveBack(tried);
+        next.promise = Promise.resolve(t);
+      }
+      if (r.next === next) pool.hold(t);
+    }
     const s = settingsRef.current;
-    const cat = sideFor(s.mode, s.side)?.draw(ctx(), t, Math.random, r.recentCats) ?? null;
+    cat ??= sideFor(s.mode, s.side)?.draw(ctx(), t, Math.random, r.recentCats) ?? null;
     const question = cat ? await Promise.resolve(cat.question(t, ctx())).catch((): Question => ({ ask: cat.ask })) : null;
     return { track: t, sideKey: sideKeyOf(s), cat, question };
   }
 
+  /** A categoria que o anfitrião escolheu, se existir neste lado. No Party não: aí as cores são os queijinhos em jogo. */
+  function chosenCategory(s = settingsRef.current) {
+    if (!s.nextCategory || s.mode === 'party') return null;
+    return sideFor(s.mode, s.side).categories(ctx()).find((c) => c.key === s.nextCategory) ?? null;
+  }
+
+  /** Espera pelo que decide as categorias possíveis: a letra, as audições e o ano. Com `only`, só pelo que essa precisa. */
+  async function checked(t: Track, only: Category | null) {
+    // Nas playlists o ano resolve-se à parte: esperar por ele aqui deixa sair também a "Cápsula do tempo".
+    const yearCheck = t.yearPromise.then((y) => { t.year = y; }).catch(() => {});
+    await Promise.race([Promise.all(only && only.key !== 'chorus' ? [yearCheck] : [t.lyricCheck, t.streamsCheck, yearCheck]), sleep(LYRIC_PREP_MS)]);
+  }
+
+  /** Da reserva, se houver; senão escolhe agora. */
+  async function upcoming(skip: string[] = []): Promise<Track> {
+    const saved = pool.take();
+    if (saved) saved.preview = await deezer.freshPreview(saved).catch(() => saved.preview); // o link expira
+    const t = saved?.lyricCheck ? saved : trackPicker.enrich(saved ?? await pick(undefined, skip)); // devolvida à reserva: já foi ouvida
+    void player.preload(t.preview);
+    if (t.image) new Image().src = coverSize(t.image, 250); // a carta vira já com a capa
+    return t;
+  }
+
   function prefetch() {
     if (r.next?.gen === r.gen || settingsRef.current.mode === 'party') return; // Party: falta saber o artista
-    const promise = pick();
-    const next = { gen: r.gen, promise, prepared: promise.then(prepare) };
-    next.promise.catch(() => {});
+    const { gen } = r;
+    const promise = upcoming();
+    void promise.then(async (t) => {
+      t.year = await t.yearPromise;
+      if (gen !== r.gen) return;
+      if (r.next?.promise === promise) pool.hold(t);
+      void pool.fill(() => pick());
+    }).catch(() => {});
+    promise.catch(() => {});
+    r.next = { gen, promise, prepared: Promise.reject(new Error('por preparar')) };
+    startPrepare(r.next);
+  }
+
+  function startPrepare(next: Next) {
     next.prepared.catch(() => {});
-    r.next = next;
+    next.prepared = prepare(next);
+    next.prepared.catch(() => {});
   }
 
   /** Descarta a próxima música já escolhida e escolhe outra com as definições novas. */
@@ -125,8 +203,15 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
   const key = pickKey(settings);
   useEffect(() => {
     if (key === r.pickKey) prefetch();
-    else { r.pickKey = key; invalidateNext(); }
+    else { r.pickKey = key; pool.reset(key); invalidateNext(); }
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // O anfitrião escolheu (ou desistiu de) uma categoria: prepara outra vez a próxima ronda, já para ela.
+  useEffect(() => {
+    if (settings.nextCategory === r.choice) return;
+    r.choice = settings.nextCategory;
+    if (r.next) startPrepare(r.next);
+  }, [settings.nextCategory]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- Reprodução ----------
 
@@ -178,29 +263,47 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
   // ---------- Categorias ----------
 
   /**
-   * Animação do sorteio: passa pelas categorias do lado, cada vez mais devagar,
-   * e para na sorteada. Devolve false se entretanto começou outra ronda.
+   * Animação do sorteio: começa logo no clique e roda enquanto se escolhe a música; quando se sabe a categoria,
+   * trava e para nela. Devolve false se entretanto começou outra ronda.
    */
-  async function spinCategory(cat: Category, keys: Category[], question: Question | Promise<Question>) {
+  async function spinCategory(keys: Category[], target: Promise<Draw | null>) {
     const id = ++r.spinId;
-    r.category = cat;
-    setSpinning(true);
+    const still = reducedMotion();
     const n = keys.length;
-    const at = keys.indexOf(cat);
-    let i = at + randInt(1, n - 1);
-    // Múltiplo do número de categorias + o que falta para parar logo antes da sorteada.
-    const steps = 2 * n + (((at - i) % n) + n) % n;
-    for (let k = 0; k < steps; k++, i++) {
+    let i = randInt(0, n - 1);
+    const step = () => { if (!still) setFront({ cat: view(keys[i % n]), rolling: true }); i++; };
+    let drawn: Draw | null | undefined;
+    const settled = target.then((d) => { drawn = d; }, () => { drawn = null; }); // o erro trata-o nextTrack
+    setSpinning(true);
+    while (drawn === undefined) {
+      step();
+      await Promise.race([settled, sleep(SPIN_WAIT_STEP_MS)]);
       if (id !== r.spinId) return false;
-      setFront({ cat: view(keys[i % n]), rolling: true });
-      await sleep(60 + k * k * 1.6);
+    }
+    if (!drawn?.cat) {
+      setFront(null);
+      setSpinning(false);
+      return true;
+    }
+    const { cat, question, chosen } = drawn;
+    r.category = cat;
+    if (!still && !chosen) { // escolhida pelo anfitrião: não se finge um sorteio
+      // Uma volta + o que falta para parar logo antes da sorteada, cada vez mais devagar.
+      const steps = n + (((keys.indexOf(cat) - i) % n) + n) % n;
+      const total = (steps * (steps + 1) * (2 * steps + 1)) / 6; // 1² + 2² + … + steps²
+      for (let k = 1; k <= steps; k++) {
+        step();
+        await sleep(SPIN_MIN_STEP_MS + (SPIN_MS * k * k) / total);
+        if (id !== r.spinId) return false;
+      }
     }
     const q = await question; // as opções da IA podem chegar depois da roleta
     if (id !== r.spinId) return false;
     r.question = q;
     setFront({ cat: view(cat, q), rolling: false });
     setSpinning(false);
-    await sleep(500);
+    navigator.vibrate?.(15);
+    await sleep(350);
     return id === r.spinId;
   }
 
@@ -224,35 +327,44 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     setPhase('loading');
     setStatus('');
     const side = sideFor(s.mode, s.side);
-    let spin: Promise<boolean> | null = null;
-    let humming: Category | null = null;
     clearCategory();
 
     const prefetched = r.next?.gen === r.gen ? r.next : null;
     r.next = null;
     clearTimeout(r.prefetchTimer);
-    try {
+    const wanted = chosenCategory(s);
+    /** A música e a categoria sorteada para ela; null se a ronda foi cancelada. */
+    const draw = async (): Promise<Draw | null> => {
       // Normalmente já está pronta (preparou-se durante a ronda anterior); se não, não se espera muito.
-      const prep = prefetched ? await Promise.race([prefetched.prepared.catch(() => null), sleep(PREP_WAIT_MS).then(() => null)]) : null;
+      const prep = prefetched ? await Promise.race([prefetched.prepared.catch(() => null), sleep(wanted ? CHOICE_WAIT_MS : PREP_WAIT_MS).then(() => null)]) : null;
+      r.prepId++; // se ainda procurava, para
       let t = prep?.track ?? (prefetched ? await prefetched.promise.catch(() => null) : null);
       // Se mudares as definições enquanto procura, recomeça com as definições novas.
       for (let i = 0; !t && i < 5; i++) {
         t = await pick(s).catch((e) => { if (e instanceof StaleError) return null; throw e; });
+        if (t && s.mode !== 'party') trackPicker.enrich(t);
       }
-      if (id !== r.loadId) return false;
+      if (id !== r.loadId) return null;
       if (!t) throw new Error('As definições mudaram muitas vezes seguidas. Tenta outra vez.');
+      void player.preload(t.preview); // fica pronto durante a roleta
       // A categoria sorteia-se depois da música, só entre as que ela permite (ex.: a letra precisa de verso).
       // Pré-sorteada se a preparação acabou e o lado não mudou entretanto; senão, sorteia-se agora.
-      if (side) {
-        const ready = prep && prep.track === t && prep.sideKey === sideKeyOf(s) && prep.cat ? prep : null;
-        const c = ready ? ready.cat! : side.draw({ ...ctx(), canHum: !!turn?.hum }, t, Math.random, r.recentCats, turn?.wanted);
-        if (c) r.recentCats = [c.key, ...r.recentCats].slice(0, 20);
-        if (c?.clip.reverse) reverseClip(t.preview).catch(() => {}); // fica pronto durante a roleta
-        if (c?.hum) humming = c;
-        // A cantarolar, as opções só se sabem depois de o jogador aceitar a música.
-        if (c) spin = spinCategory(c, side.categories(ctx()), c.hum ? { ask: c.ask } : ready?.question ?? c.question(t, ctx()));
-      }
-      if (spin && !(await spin)) return false; // outra ronda começou entretanto
+      const ready = prep && prep.track === t && prep.sideKey === sideKeyOf(s) && prep.cat ? prep : null;
+      const cat = ready?.cat ?? (wanted?.isAvailable(t, ctx()) ? wanted : null) ?? side.draw({ ...ctx(), canHum: !!turn?.hum }, t, Math.random, r.recentCats, turn?.wanted);
+      if (!cat) return { track: t, cat, question: { ask: '' } };
+      r.recentCats = [cat.key, ...r.recentCats].slice(0, 20);
+      if (cat.clip.reverse) reverseClip(t.preview).catch(() => {});
+      // A cantarolar, as opções só se sabem depois de o jogador aceitar a música.
+      return { track: t, cat, chosen: cat === wanted, question: cat.hum ? { ask: cat.ask } : ready?.question ?? cat.question(t, { ...ctx(), hurry: true }) };
+    };
+    try {
+      const drawing = draw();
+      const spin = spinCategory(side.categories(ctx()), drawing);
+      spin.catch(() => {}); // se `drawing` falhar primeiro, o erro que conta é o dele
+      const drawn = await drawing;
+      if (!drawn || !(await spin)) return false; // outra ronda começou entretanto
+      let t = drawn.track;
+      const humming = drawn.cat?.hum ? drawn.cat : null;
       if (humming && turn?.hum) {
         const seen = [t.id];
         for (let left = HUM_REROLLS; ; left--) {
@@ -276,9 +388,8 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       setClip(null);
       setRound((n) => n + 1);
       r.played.add(t.id);
-      const past: PastSong = { artist: t.artists.join(', '), lang: t.lang, title: t.title, rank: t.rank, streams: t.streams };
+      const past: PastSong = { artist: t.artists.join(', '), lang: t.lang, title: t.title };
       r.recent = [past, ...r.recent].slice(0, 100);
-      void t.streamsCheck?.then(() => { past.streams = t.streams; }); // o total pode chegar já com a música a tocar
       store.set('played', [...r.played].slice(-3000));
       if (r.category) void r.category.answer(t, ctx()); // adianta pedidos (ex.: grupo ou solo)
       if (turn) {
@@ -289,13 +400,14 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       }
       setPhase('ready');
       await playClip();
+      if (wanted && !drawn.chosen && r.phase !== 'ready') setStatus(`Nenhuma música deu para «${wanted.name}»: a categoria foi sorteada.`);
       prefetch();
       return true;
     } catch (e) {
       if (id !== r.loadId) return false;
       r.spinId++;
       setSpinning(false);
-      if (!r.track) clearCategory();
+      clearCategory();
       setPhase(r.track ? 'ready' : 'idle');
       setStatus(message(e), 'error');
       return false;
@@ -323,7 +435,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     }
     setHistory((h) => {
       const next = [{
-        id: t.id, title: t.title, artist: t.artists.join(', '), year: y, image: t.image, link: t.link, lang: t.lang, cat: cat?.key, rank: t.rank, streams: t.streams,
+        id: t.id, title: t.title, artist: t.artists.join(', '), year: y, image: t.image, link: t.link, lang: t.lang, cat: cat?.key,
       }, ...h].slice(0, 200);
       store.set('history', next);
       return next;
@@ -340,7 +452,8 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
 
   // ---------- Ações (player.unlock() tem de acontecer dentro do clique, antes de qualquer await: iOS) ----------
 
-  const actions = {
+  // Só usa refs e setters, por isso as da primeira render servem sempre: os componentes com memo não se redesenham.
+  const [actions] = useState(() => ({
     play() {
       player.unlock();
       if (!r.track) return void nextTrack();
@@ -375,7 +488,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       stopClip();
       setRound(0);
     },
-  };
+  }));
 
   return { phase, track, revealed, year, round, front, answer, clip, spinning, countdown, history, actions };
 }

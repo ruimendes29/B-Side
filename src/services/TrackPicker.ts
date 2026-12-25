@@ -3,6 +3,7 @@ import type { Settings, Track } from '../types';
 import { cleanTitle, minYear, sleep } from '../lib/util';
 import { languages } from '../languages/LanguageService';
 import { deezer, DeezerService } from './DeezerService';
+import { itunes } from './ItunesService';
 import { musicBrainz } from './MusicBrainzService';
 import { wikidata } from './WikidataService';
 import { artistMode } from './ArtistModeService';
@@ -16,6 +17,7 @@ import { spotifyStreams } from './SpotifyStreamsService';
 export const FAME = { any: 1, known: 0.5, hits: 0.2 } as const;
 
 const YEAR_WAIT_MS = 12_000;
+const COUNTRY_WAIT_MS = 3000;
 
 /** As definições mudaram durante a procura: o resultado já não interessa. */
 export class StaleError extends Error {}
@@ -23,10 +25,14 @@ export class StaleError extends Error {}
 const inDecades = (year: number, decades: number[]) => decades.some((d) => year >= d && year < d + 10);
 
 export class TrackPicker {
-  /** Ano final: o mais antigo entre o MusicBrainz e os álbuns da Deezer. */
+  /** Ano da primeira edição: o iTunes, que é rápido; se não conhecer a música, o MusicBrainz. */
+  private async firstRelease({ artists: [artist], title }: Track) {
+    return (await itunes.firstReleaseYear(artist, title)) ?? musicBrainz.firstReleaseYear(artist, title);
+  }
+
+  /** Ano final: o mais antigo entre a primeira edição e os álbuns da Deezer. */
   private resolveYear(track: Track) {
-    return Promise.all([deezer.originalYear(track), musicBrainz.firstReleaseYear(track.artists[0], track.title)])
-      .then((years) => minYear(years));
+    return Promise.all([deezer.originalYear(track), this.firstRelease(track)]).then((years) => minYear(years));
   }
 
   /**
@@ -53,6 +59,13 @@ export class TrackPicker {
     }).catch(() => {});
   }
 
+  /** Procura em segundo plano o verso e as audições. No Party não é preciso: a música já traz tudo e não toca nada antes. */
+  enrich(track: Track) {
+    this.findLyric(track);
+    this.findStreams(track);
+    return track;
+  }
+
   /**
    * Confirma a língua: as playlists por língua às vezes trazem êxitos internacionais
    * (ex.: Rosalía numa playlist de música portuguesa). Usa o título e o país do artista.
@@ -61,8 +74,9 @@ export class TrackPicker {
     if (!track.lang) return true;
     if (languages.titleConfirms(track.lang, track.title)) return true;
     const artist = track.artists[0];
-    // Se o MusicBrainz não souber o país, pergunta à Wikidata.
-    const country = (await musicBrainz.artistCountry(artist)) || (await wikidata.artistCountry(artist));
+    // Se o MusicBrainz não souber o país ou estiver lento, pergunta à Wikidata (que confunde mais os homónimos: GNR).
+    const mb = musicBrainz.artistCountry(artist);
+    const country = (await Promise.race([mb, sleep(COUNTRY_WAIT_MS).then(() => null)])) || (await wikidata.artistCountry(artist));
     return languages.artistFits(track.lang, country);
   }
 
@@ -87,14 +101,6 @@ export class TrackPicker {
    * `isStale` diz se as definições mudaram entretanto.
    */
   async pick(s: Settings, played: Set<string>, skipIds: (string | undefined)[], isStale: () => boolean): Promise<Track> {
-    const track = await this.pickTrack(s, played, skipIds, isStale);
-    if (s.mode === 'party') return track; // já traz tudo, e a letra não precisa do Whisper: não toca nada antes
-    this.findLyric(track);
-    this.findStreams(track);
-    return track;
-  }
-
-  private async pickTrack(s: Settings, played: Set<string>, skipIds: (string | undefined)[], isStale: () => boolean): Promise<Track> {
     const exclude = new Set(s.noRepeat ? played : []);
     skipIds.forEach((id) => id && exclude.add(id));
     const blocked = new BlockList(s.blockedArtists);
@@ -130,7 +136,10 @@ export class TrackPicker {
       const quick = await deezer.albumYear(track);
       if (quick && quick < earliest) continue;
       if (!(await this.fitsLanguage(track))) continue;
-      const year = await this.resolveYear(track);
+      // A outra fonte só pode dar um ano ainda mais antigo: se este já não serve, poupa-se o pedido.
+      const deezerYear = await deezer.originalYear(track);
+      if (deezerYear && deezerYear < earliest) continue;
+      const year = minYear([deezerYear, await this.firstRelease(track)]);
       if (year && !inDecades(year, decades)) continue;
       return { ...track, year, yearPromise: Promise.resolve(year) };
     }

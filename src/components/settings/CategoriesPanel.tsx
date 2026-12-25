@@ -8,14 +8,20 @@ export function CategoriesPanel({ settings, update }: { settings: Settings; upda
   const categories = side?.categories(contextFor(settings)) ?? [];
   return (
     <section className="panel">
-      <h3>Categorias</h3>
+      <h2>Categorias</h2>
       {settings.mode !== 'party' && <Segmented value={settings.side} options={SIDE_OPTIONS} onChange={(side) => update({ side })} />}
       {side && (
-        <ul className="cat-list">
-          {categories.map((c) => (
-            <li key={c.key}><i style={{ background: c.color }} /><span><b>{c.name}</b>{c.ask}</span></li>
-          ))}
-        </ul>
+        <details className="cat-details">
+          <summary>
+            <span className="cat-dots" aria-hidden="true">{categories.map((c) => <i key={c.key} style={{ background: c.color }} />)}</span>
+            Ver as {categories.length} categorias
+          </summary>
+          <ul className="cat-list">
+            {categories.map((c) => (
+              <li key={c.key}><i style={{ background: c.color }} /><span><b>{c.name}</b>{c.ask}</span></li>
+            ))}
+          </ul>
+        </details>
       )}
       <p className="hint">Antes de cada música é sorteada uma destas categorias.</p>
     </section>

@@ -1,22 +1,25 @@
 // Categorias: antes de cada música sorteia-se uma.
 // Cada categoria sabe a pergunta, a cor, se a música tem dados para ela e a resposta certa.
-import type { ArtistFacts, Chorus, LangKey, Plays, Track } from '../types';
-import { normalize, shuffle } from '../lib/util';
+import type { ArtistFacts, Chorus, LangKey, Plays, Rival, Track } from '../types';
+import { normalize, shuffle, sleep } from '../lib/util';
 import { type CategoryTone, toneVar } from '../theme/colors';
+import { spotifyStreams } from '../services/SpotifyStreamsService';
 import { titleDecoys } from '../services/TitleDecoyService';
 import { EVENTS } from './events';
 
-export interface PastSong extends Plays { artist: string; lang?: LangKey; title?: string }
+export interface PastSong { artist: string; lang?: LangKey; title?: string }
 
 export interface CategoryContext {
   /** Nomes dos artistas escolhidos (modo por artista). */
   artistNames: string[];
   /** Décadas escolhidas (modo por década); vazio nos outros modos. */
   decades: number[];
-  /** Músicas já tocadas (as mais recentes primeiro): dão opções erradas e adversárias para os duelos. */
+  /** Músicas já tocadas (as mais recentes primeiro): dão opções erradas, e não voltam nos duelos. */
   past?: PastSong[];
   /** Party: há quem cantarole e quem adivinhe (pelo menos dois jogadores e sem equipas). */
   canHum?: boolean;
+  /** A pergunta é para já (a ronda não chegou a preparar-se): nada de pedidos que possam esperar. */
+  hurry?: boolean;
 }
 
 /**
@@ -159,6 +162,7 @@ export class TimeCapsuleCategory extends Category {
 // frente de tudo) e a Deezer não publica o período exato, por isso diz "ultimamente" e não "no último ano".
 
 interface Source { key: keyof Plays; intro: string }
+interface Match { source: Source; rivals: Rival[] }
 const SOURCES: Source[] = [
   { key: 'streams', intro: 'No Spotify, desde sempre,' },
   { key: 'rank', intro: 'Ultimamente, na Deezer,' },
@@ -173,40 +177,53 @@ const compact = new Intl.NumberFormat('pt-PT', { notation: 'compact', compactDis
 /** Os números para a carta revelada; o rank da Deezer não é um número de audições, por isso não se mostra. */
 const totals = (key: keyof Plays, songs: Plays[]) => (key === 'streams' ? ` (${songs.map((s) => compact.format(s.streams!)).join(' contra ')})` : '');
 
-type Rival = Plays & { title: string; artist: string };
+const [STREAMS, RANK] = SOURCES;
+/** Quanto se espera pelos totais do Spotify das adversárias; sem eles compara-se pelo rank da Deezer. */
+const TOTALS_WAIT_MS = 4000;
+const songKey = (title: string, artist: string) => `${normalize(title)}|${normalize(artist)}`;
 
-/** Compara a música com outras já tocadas nesta partida, na mesma língua (o inglês ganhava sempre) e sem empates técnicos. */
+/** Compara a música com outras ao acaso que ainda não tocaram (Track.rivals), sem empates técnicos. */
 abstract class HitCategory extends Category {
   protected abstract readonly rivals: number;
-  // As adversárias ficam escolhidas na pergunta: quando se pede a resposta já há outras músicas tocadas.
-  private readonly chosen = new WeakMap<Track, { source: Source; rivals: Rival[] }>();
+  // As adversárias escolhem-se uma só vez por música: a pergunta pode ser pedida outra vez e a resposta tem de bater certo.
+  private readonly asked = new WeakMap<Track, Promise<Match>>();
+  private readonly chosen = new WeakMap<Track, Match>();
 
-  protected match(t: Track, ctx: CategoryContext) {
-    const saved = this.chosen.get(t);
-    if (saved) return saved;
-    for (const source of SOURCES) {
-      const { key } = source;
-      const mine = t[key];
-      if (!mine) continue;
-      const rivals: Rival[] = [];
-      for (const { title, artist, lang, ...plays } of ctx.past ?? []) {
-        if (rivals.length === this.rivals) break;
-        const n = plays[key];
-        if (title && n && lang === t.lang && [mine, ...rivals.map((r) => r[key]!)].every((x) => clear(x, n))) rivals.push({ title, artist, ...plays });
-      }
-      if (rivals.length === this.rivals) return { source, rivals };
+  private byRank(t: Track, ctx: CategoryContext): Match | null {
+    if (!t.rank) return null;
+    const played = new Set((ctx.past ?? []).map((p) => songKey(p.title ?? '', p.artist)));
+    const rivals: Rival[] = [];
+    for (const o of t.rivals ?? []) {
+      if (rivals.length < this.rivals && o.rank && !played.has(songKey(o.title, o.artist))
+        && [t.rank, ...rivals.map((r) => r.rank!)].every((x) => clear(x, o.rank!))) rivals.push(o);
     }
-    return null;
+    return rivals.length === this.rivals ? { source: RANK, rivals } : null;
   }
 
-  isAvailable(t: Track, ctx: CategoryContext) { return this.match(t, ctx) !== null; }
-  question(t: Track, ctx: CategoryContext): Question {
-    const match = this.match(t, ctx)!;
-    this.chosen.set(t, match);
+  /** Os totais do Spotify só se pedem quando a categoria sai, para não pesar nas outras rondas. */
+  private async match(t: Track, ctx: CategoryContext): Promise<Match> {
+    const ranked = this.byRank(t, ctx)!;
+    const totals = async (): Promise<Match | null> => {
+      await t.streamsCheck;
+      if (!t.streams) return null;
+      const rivals = await Promise.all(ranked.rivals.map(async (r) => ({ ...r, streams: (await spotifyStreams.artist(r.artist))(r.title) })));
+      const all = [t.streams, ...rivals.map((r) => r.streams)];
+      return all.every((x, i) => x && all.slice(i + 1).every((y) => y && clear(x, y))) ? { source: STREAMS, rivals } : null;
+    };
+    return (await Promise.race([totals().catch(() => null), sleep(TOTALS_WAIT_MS).then(() => null)])) ?? ranked;
+  }
+
+  isAvailable(t: Track, ctx: CategoryContext) { return this.byRank(t, ctx) !== null; }
+  async question(t: Track, ctx: CategoryContext): Promise<Question> {
+    if (ctx.hurry && !this.chosen.has(t)) this.asked.set(t, Promise.resolve(this.byRank(t, ctx)!));
+    else if (!this.asked.has(t)) this.asked.set(t, this.match(t, ctx));
+    const asked = this.asked.get(t)!;
+    const match = await asked;
+    if (this.asked.get(t) === asked) this.chosen.set(t, match); // uma preparação atrasada não troca as adversárias
     return this.versus(match.source.intro, match.rivals.map((r) => `«${r.title}» (${r.artist})`));
   }
   answer(t: Track, ctx: CategoryContext) {
-    const { source: { key }, rivals } = this.match(t, ctx)!;
+    const { source: { key }, rivals } = this.chosen.get(t) ?? this.byRank(t, ctx)!;
     return this.place(rivals.filter((r) => r[key]! > t[key]!).length) + totals(key, [t, ...rivals]);
   }
   // A resposta traz os números a seguir à opção.
@@ -219,7 +236,7 @@ abstract class HitCategory extends Category {
 
 export class HitDuelCategory extends HitCategory {
   protected readonly rivals = 1;
-  constructor(color: CategoryTone) { super('duel', 'Duelo de êxitos', `É mais ou menos ouvida do que uma música que já tocou? ${HOW}`, color); }
+  constructor(color: CategoryTone) { super('duel', 'Duelo de êxitos', `É mais ou menos ouvida do que outra música? ${HOW}`, color); }
   protected versus(intro: string, [rival]: string[]) { return { ask: `${intro} é mais ou menos ouvida do que ${rival}?`, options: [MORE, LESS] }; }
   protected place(above: number) { return above ? LESS : MORE; }
 }

@@ -1,3 +1,4 @@
+import { CloseIcon } from '../icons';
 import { Tooltip } from '../../tooltips/Tooltip';
 import type { LangKey, Settings } from '../../types';
 import type { UpdateSettings } from '../../hooks/useSettings';
@@ -11,7 +12,7 @@ export function LanguagesPanel({ settings, update }: { settings: Settings; updat
 
   return (
     <section className="panel">
-      <h3>Línguas</h3>
+      <h2>Línguas</h2>
       <div className="ratio-bar" aria-hidden="true">
         {shares.filter((l) => l.pct > 0).map((l) => <span key={l.key} style={{ flex: l.weight, background: l.color }} />)}
       </div>
@@ -24,7 +25,7 @@ export function LanguagesPanel({ settings, update }: { settings: Settings; updat
               <b className="lang-pct">{l.pct}%</b>
               <Tooltip content="Remover">
                 <button type="button" className="lang-remove" hidden={single} aria-label={`Remover ${name}`}
-                  onClick={() => update((s) => ({ languages: removeShare(s.languages, l.key) }))}>×</button>
+                  onClick={() => update((s) => ({ languages: removeShare(s.languages, l.key) }))}><CloseIcon /></button>
               </Tooltip>
               <input type="range" min="0" max="100" step="any" value={l.weight} disabled={single} aria-label={`Percentagem de ${name}`}
                 onChange={(e) => update((s) => ({ languages: setShare(s.languages, l.key, +e.target.value) }))} />

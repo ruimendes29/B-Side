@@ -29,6 +29,11 @@ export const store = {
   },
 };
 
+/** Capa da Deezer noutro tamanho: a original (1000 px) pesa ~20x mais do que a de 120 px. */
+export const coverSize = (url: string, px: number) => url.replace(/\/\d+x\d+-/, `/${px}x${px}-`);
+
+export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 export function fmtTime(ms: number) {
   const s = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;

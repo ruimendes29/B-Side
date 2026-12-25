@@ -4,7 +4,7 @@
 // vezes o ano da reedição (ex.: "Contentores" dos Xutos aparecia como 2014 em vez de 1987).
 import type { ArtistRef, Track } from '../types';
 import { cleanTitle, otherTitles, pick } from '../lib/util';
-import { isGroupType } from '../categories/Category';
+import { clear, isGroupType } from '../categories/Category';
 import { deezer, rankThreshold, type DzTrack } from './DeezerService';
 import { musicBrainz, type StudioAlbum } from './MusicBrainzService';
 import { BlockList } from './BlockList';
@@ -18,6 +18,8 @@ interface ArtistIndex {
   group: boolean | null;
 }
 
+/** As músicas para comparar saem das mais ouvidas do artista: das outras quase ninguém se lembra. */
+const RIVALS_TOP = 50;
 const NO_BLOCKS = new BlockList([]);
 
 export class ArtistModeService {
@@ -77,19 +79,19 @@ export class ArtistModeService {
       const found = await this.appearance(idx, src, t);
       const album = found && idx.byId.get(found.albumId);
       if (!found || !album) { exclude.add(`dz${t.id}`); continue; } // não está em nenhum álbum de estúdio
-      return this.toTrack(t, src, idx, album);
+      return this.toTrack(t, src, idx, album, exclude);
     }
     throw lastError instanceof Error ? lastError
       : new Error('Não encontrei músicas destes artistas em álbuns de estúdio. Experimenta outros artistas ou outro filtro de fama.');
   }
 
-  private toTrack(t: DzTrack, src: ArtistRef, idx: ArtistIndex, album: StudioAlbum): Track {
-    // Outra música do mesmo artista, para "mais ou menos ouvida?" (com popularidade diferente).
-    const others = idx.tracks.filter((o) => o.id !== t.id && o.rank && t.rank && o.rank !== t.rank
-      && cleanTitle(o.title) !== cleanTitle(t.title));
-    const rival = others.length ? pick(others) : null;
+  private toTrack(t: DzTrack, src: ArtistRef, idx: ArtistIndex, album: StudioAlbum, played: Set<string>): Track {
+    // Músicas do mesmo artista por tocar, ao acaso; a de "mais ou menos ouvida?" sem empate técnico.
+    const rivals = deezer.toRivals(t, idx.tracks.slice(0, RIVALS_TOP).filter((o) => !played.has(`dz${o.id}`)));
+    const rival = rivals.find((o) => t.rank && clear(o.rank!, t.rank)) ?? null;
     return {
       ...deezer.toTrack(t),
+      rivals,
       artists: [t.artist?.name || src.name],
       album: album.title,
       year: album.year, // ano original do álbum de estúdio
@@ -102,7 +104,7 @@ export class ArtistModeService {
         studioTitles: idx.studio.map((a) => a.title),
         born: idx.born,
         group: idx.group,
-        rival: rival && { title: cleanTitle(rival.title) || rival.title, rank: rival.rank! },
+        rival: rival && { title: rival.title, rank: rival.rank },
       },
     };
   }

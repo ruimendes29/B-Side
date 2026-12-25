@@ -1,6 +1,7 @@
 // Página da TV (/tv). Cabe toda no ecrã, sem scroll (o comando da TV mal deixa fazer scroll):
 // carta e controlos ao centro, músicas já tocadas numa coluna estreita à direita.
 // As definições vêm da sessão no Firebase e quem as muda é o anfitrião, no telemóvel.
+// Em /host (HostApp) não há TV: isto corre no telemóvel do anfitrião e desenha-se dentro do PlayerApp.
 // Ao revelar mostra "Results are in!" com o quadro de cada jogador e, logo a seguir, a resposta certa por baixo.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
@@ -16,16 +17,18 @@ import { Controls } from '../components/Controls';
 import { Progress } from '../components/Progress';
 import { History } from '../components/History';
 import { GlassCard } from '../components/GlassCard';
+import { CheckIcon, CloseIcon } from '../components/icons';
 import { RESULT_DELAY_MS, type RoundCategory, publicCategory, roundWinners, tally } from './roundCategory';
 import { type Player, nextHost, sortPlayers } from './players';
 import { PlayerName } from './PlayerName';
 import { GameOver, Leaderboard } from './Leaderboard';
+import PlayerApp from './PlayerApp';
 import { Countdown, TeamList, TimeBar, WedgePie } from './PartyBits';
 import { TEAM_NAMES, type Turn, hasWon, limitOf, missingTones, nextPlayer, partyResult, teamsFor } from './party';
 import { PARTY_TONES } from '../categories/sides';
 import { toneVar } from '../theme/colors';
 import {
-  type Answer, type RoundInfo, type Session, awardPoints, awardWedge, createSession, endSession, joinUrl, lockRound, offerHum, onCommand, remoteHeard, removePlayer, resetGame,
+  type Answer, type RoundInfo, type Session, awardPoints, awardWedge, castVotes, createSession, endSession, joinUrl, lockRound, offerHum, onCommand, remoteHeard, removePlayer, resetGame,
   revealRound, setHost, setState, setTurn, startRound, watchSession,
 } from './session';
 
@@ -33,33 +36,58 @@ const EMPTY_GRACE_MS = 60_000;
 const HOST_GRACE_MS = 30_000; // anfitrião desligado: tempo para voltar antes de passar o papel a outro
 const AWAY_MS = 10 * 60_000; // jogador desligado: tempo para voltar antes de sair da lista (os pontos ficam guardados)
 const TURN_AWAY_MS = 15_000; // Party: o jogador da vez desligou-se; tempo para voltar antes de passar a vez
+const noBlock = () => false; // fora do componente, para o History com memo não se redesenhar
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** QR, endereço e código para entrar na sessão. */
+function JoinInfo({ code }: { code: string }) {
+  const [qr, setQr] = useState('');
+  useEffect(() => { void QRCode.toDataURL(joinUrl(code), { margin: 1, width: 360 }).then(setQr); }, [code]);
+  return (
+    <div className="tv-join">
+      {qr && <img className="tv-qr" src={qr} alt={`QR para entrar: ${joinUrl(code)}`} />}
+      <div>
+        <p>Lê o QR com a câmara do telemóvel ou abre</p>
+        <p className="tv-url">{joinUrl(code).replace(/^https?:\/\//, '').replace(/\/[^/]*$/, '')}</p>
+        <p>e escreve o código</p>
+        <p className="tv-code">{code}</p>
+      </div>
+    </div>
+  );
+}
+
+/** Mantém o ecrã ligado: se o telemóvel que faz de TV bloquear, o jogo para para todos. */
+function useWakeLock(on: boolean) {
+  useEffect(() => {
+    if (!on || !navigator.wakeLock) return;
+    let lock: WakeLockSentinel | undefined;
+    let stopped = false;
+    // O browser larga-o sempre que a página se esconde.
+    const ask = () => {
+      if (document.visibilityState !== 'visible') return;
+      navigator.wakeLock.request('screen').then((l) => { if (stopped) void l.release(); else lock = l; }, () => {});
+    };
+    ask();
+    document.addEventListener('visibilitychange', ask);
+    return () => { stopped = true; document.removeEventListener('visibilitychange', ask); void lock?.release(); };
+  }, [on]);
+}
 
 function Lobby({ code, players, host, sound, onSound, error }: {
   code?: string; players: [string, Player][]; host?: string; sound: boolean; onSound: () => void; error: string;
 }) {
-  const [qr, setQr] = useState('');
-  useEffect(() => { if (code) void QRCode.toDataURL(joinUrl(code), { margin: 1, width: 360 }).then(setQr); }, [code]);
   const hostName = players.find(([id]) => id === host)?.[1].name;
   return (
     <section className="tv-lobby">
       {error ? <p className="status error">{error}</p> : !code ? <p>A criar a sessão…</p> : (
         <>
-          <div className="tv-join">
-            {qr && <img className="tv-qr" src={qr} alt={`QR para entrar: ${joinUrl(code)}`} />}
-            <div>
-              <p>Lê o QR com a câmara do telemóvel ou abre</p>
-              <p className="tv-url">{joinUrl(code).replace(/^https?:\/\//, '').replace(/\/[^/]*$/, '')}</p>
-              <p>e escreve o código</p>
-              <p className="tv-code">{code}</p>
-            </div>
-          </div>
+          <JoinInfo code={code} />
           <p className="big-count">{!players.length ? 'À espera de jogadores…' : `${players.length} ${players.length === 1 ? 'jogador' : 'jogadores'}`}</p>
           <ul className="player-names">{players.map(([id, p]) => <li key={id}><PlayerName id={id} player={p} host={id === host} /></li>)}</ul>
           <p className="hint">{hostName ? `${hostName} escolhe as definições e começa o jogo no telemóvel.` : 'O primeiro a entrar é o anfitrião.'}</p>
           {/* O browser só deixa tocar som depois de um clique ou tecla nesta página. */}
           <button type="button" className={`btn ${sound ? 'btn-outline' : 'btn-green'}`} autoFocus onClick={onSound}>
-            {sound ? 'Som ativado ✓' : 'Carrega OK no comando para ativar o som'}
+            {sound ? <><CheckIcon />Som ativado</> : 'Carrega OK no comando para ativar o som'}
           </button>
         </>
       )}
@@ -102,10 +130,15 @@ function partyOutcome(round: RoundInfo, players: [string, Player][]) {
 interface Solution { year: number | null; artist: string; title: string; category?: { name: string; color: string; answer: string; correct?: number } }
 
 /** Quadro de cada jogador com o nome por baixo e, a aparecer devagar, a resposta certa. */
-function Results({ players, answers, round, cat, solution, votes, outcome }: {
+function Results({ players, answers, round, cat, solution, votes, outcome, phone, me, onVote }: {
   players: [string, Player][]; answers: Record<string, Answer>; round: number; cat: RoundCategory | null; solution?: Solution;
   votes?: Session['votes'];
   outcome?: string;
+  /** Dentro do ecrã do jogador, que já mostra a música e a resposta certa. */
+  phone?: boolean;
+  /** Sem TV vota-se logo aqui, por baixo de cada quadro. */
+  me?: string;
+  onVote?: (votes: Record<string, boolean>) => void;
 }) {
   const answerOf = (id: string) => (answers[id]?.round === round ? answers[id] : undefined);
   // Categorias com opções: em vez dos quadros, as opções com quem escolheu cada uma.
@@ -116,24 +149,32 @@ function Results({ players, answers, round, cat, solution, votes, outcome }: {
   const winners = roundWinners({ revealed: !!solution, n: round, answer: solution?.category?.answer, correct, cat }, answers);
   /** No "mais perto ganha", por quantos anos falhou. */
   const miss = (c: number) => (cat?.picker?.closest && correct != null && correct >= 0 && c !== correct ? Math.abs(c - correct) : 0);
+  // No telemóvel não há espaço para quadros vazios: quem não respondeu fica numa linha.
+  const silent = phone ? players.filter(([id]) => !answerOf(id)) : [];
+  const silentLine = silent.length > 0 && <p className="hint">Sem resposta: {silent.map(([, p]) => p.name).join(', ')}</p>;
+  const shown = phone ? players.filter(([id]) => answerOf(id)) : players;
+  const voteAll = (v: boolean) => onVote?.(Object.fromEntries(shown.filter(([id]) => id !== me).map(([id]) => [id, v])));
   const cols = players.length <= 4 ? Math.max(players.length, 1) : players.length <= 8 ? 4 : 5;
   const rows = Math.ceil(players.length / cols);
   return (
-    <section className="tv-results" role="dialog" aria-label="Respostas">
+    <section className="tv-results" role={phone ? undefined : 'dialog'} aria-label="Respostas">
       <h1>Results are in!</h1>
       {picks ? (
+        <>
         <ul className="tv-picks">
-          {players.map(([id, p]) => {
+          {shown.map(([id, p]) => {
             const c = answerOf(id)?.choice;
             const state = !solution || c == null ? '' : winners.includes(id) ? 'right' : 'wrong';
             return (
               <li key={id} className={state || undefined}>
                 <span>{p.name}</span>
-                <b>{c == null ? 'Sem resposta' : picks[c]}{c != null && miss(c) > 0 && <small> a {miss(c)} {miss(c) === 1 ? 'ano' : 'anos'}</small>}</b>
+                <b>{c == null ? 'Sem resposta' : picks[c]}{c != null && miss(c) > 0 && <small> a {miss(c)} {miss(c) === 1 ? 'ano' : 'anos'}</small>}{state && <span className="pick-mark">{state === 'right' ? <CheckIcon /> : <CloseIcon />}</span>}</b>
               </li>
             );
           })}
         </ul>
+        {silentLine}
+        </>
       ) : options ? (
         <div className="tv-results-choices">
           <GlassCard color={cat!.color} options={options} delayMs={RESULT_DELAY_MS}
@@ -143,8 +184,15 @@ function Results({ players, answers, round, cat, solution, votes, outcome }: {
             <p className="hint">Sem resposta: {players.filter(([id]) => answerOf(id)?.choice == null).map(([, p]) => p.name).join(', ')}</p>
           )}
         </div>
-      ) : <div className="tv-results-grid" style={{ '--cols': cols, '--rows': rows } as React.CSSProperties}>
-        {players.map(([id, p]) => {
+      ) : <>
+        {onVote && solution && shown.some(([id]) => id !== me) && (
+          <div className="vote-all">
+            <button type="button" className="vote-btn yes" onClick={() => voteAll(true)}>Aprovar todos</button>
+            <button type="button" className="vote-btn no" onClick={() => voteAll(false)}>Rejeitar todos</button>
+          </div>
+        )}
+        <div className="tv-results-grid" style={{ '--cols': cols, '--rows': rows } as React.CSSProperties}>
+        {shown.map(([id, p]) => {
           const a = answerOf(id);
           // Depois de revelar, os telemóveis votam: aqui vê-se a contagem a mudar.
           const t = solution && a ? tally(id, votes) : null;
@@ -156,14 +204,22 @@ function Results({ players, answers, round, cat, solution, votes, outcome }: {
                 {!a && <p>Sem resposta</p>}
               </div>
               <figcaption>
-                {p.name}
-                {t && <span className="vote-count"><span className="yes">✓ {t.approve}</span> <span className="no">✗ {t.reject}</span></span>}
+                <span className="shot-name">{p.name}</span>
+                {t && onVote && id !== me ? (
+                  <span className="shot-votes">
+                    <button type="button" className="vote-icon yes" aria-pressed={votes?.[me!]?.[id] === true} aria-label={`Aprovar a resposta de ${p.name} (${t.approve})`} onClick={() => onVote({ [id]: true })}><CheckIcon />{t.approve}</button>
+                    <button type="button" className="vote-icon no" aria-pressed={votes?.[me!]?.[id] === false} aria-label={`Rejeitar a resposta de ${p.name} (${t.reject})`} onClick={() => onVote({ [id]: false })}><CloseIcon />{t.reject}</button>
+                  </span>
+                ) : t && <span className="vote-count"><span className="yes"><CheckIcon /><span className="sr-only">Aprovam: </span>{t.approve}</span> <span className="no"><CloseIcon /><span className="sr-only">Rejeitam: </span>{t.reject}</span></span>}
               </figcaption>
             </figure>
           );
         })}
-      </div>}
-      {solution && (
+        </div>
+        {silentLine}
+      </>}
+      {phone && solution && outcome && <p className="tv-outcome" role="status">{outcome}</p>}
+      {solution && !phone && (
         <div className="tv-solution" role="status">
           {solution.category && (
             <p className="tv-solution-cat" style={{ '--cat': solution.category.color } as React.CSSProperties}>
@@ -174,7 +230,7 @@ function Results({ players, answers, round, cat, solution, votes, outcome }: {
           {outcome && <p className="tv-outcome">{outcome}</p>}
         </div>
       )}
-      <p className="hint">Carrega OK para fechar</p>
+      {!phone && <p className="hint">Carrega OK para fechar</p>}
     </section>
   );
 }
@@ -186,7 +242,10 @@ function partyPatch(round: RoundInfo, right: string[], answers: Session['answers
   return { points, wedge: Object.fromEntries(wedge.map((id) => [id, true as const])) };
 }
 
-export default function TvApp() {
+/** `phoneName`: sem TV; é este telemóvel que faz de TV e este é o nome de quem joga nele. */
+export default function TvApp({ phoneName }: { phoneName?: string }) {
+  const phone = phoneName !== undefined;
+  useWakeLock(phone);
   const [status, setStatus] = useStatus();
   const [code, setCode] = useState<string>();
   const [session, setSession] = useState<Session | null>(null);
@@ -202,12 +261,13 @@ export default function TvApp() {
   codeRef.current = code;
   // Efeito declarado antes do useGame: os efeitos correm por ordem, por isso já vale para a primeira música.
   useEffect(() => {
+    if (phone) return; // já é o telemóvel do anfitrião
     whisper.useRemote(async (url, lang) => {
       for (let i = 0; i < 240 && !codeRef.current; i++) await new Promise((r) => setTimeout(r, 500)); // a sessão ainda a nascer
       return codeRef.current ? remoteHeard(codeRef.current, url, lang) : null;
     });
     return () => whisper.useRemote(null);
-  }, []);
+  }, [phone]);
 
   const saved = JSON.stringify(session?.settings ?? null);
   const settings = useMemo(() => (session?.settings ? loadSettings(session.settings) : loadSettings()), [saved]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -448,8 +508,41 @@ export default function TvApp() {
     }
     : undefined;
 
+  const resultsView = round && (
+    <Results players={playing} answers={answers} round={round.n} cat={round.cat} solution={solution} votes={session?.votes} phone={phone}
+      me={session?.tv} onVote={phone && code ? (v) => { navigator.vibrate?.(12); castVotes(code, v).catch((e) => setStatus(message(e), 'error')); } : undefined}
+      outcome={round.limit && round.revealed ? partyOutcome(round, players) : undefined} />
+  );
+
+  const missing = playing.filter(([id]) => !hasAnswered(id)).map(([, p]) => p.name);
+  if (phone) {
+    if (!code) return <div className="player-app"><p className={error ? 'status error' : 'player-wait'} role="status">{error || 'A criar o jogo…'}</p></div>;
+    return (
+      <PlayerApp key={code} initialCode={code} tv={{
+        name: phoneName,
+        join: <JoinInfo code={code} />,
+        now: (
+          <div className={`phone-now${game.phase === 'playing' ? ' is-playing' : ''}`}>
+            {!!game.round && !turn && <Progress clip={game.clip} playing={game.phase === 'playing'} defaultMs={settings.duration * 1000} />}
+            {round && !turn && !round.revealed && !round.countdown && (
+              <p className="phone-answers"><b>{missing.length ? `Respostas: ${answered}/${playing.length}` : 'Já responderam todos!'}</b>{missing.length > 0 && missing.length <= 3 && ` · falta ${missing.join(', ')}`}</p>
+            )}
+            {status.text && <p className={`status${status.kind === 'error' ? ' error' : ''}`} role="status">{status.text}</p>}
+          </div>
+        ),
+        results: resultsView,
+        gameOver: <GameOver rows={board} phone />,
+        onLeave: () => {
+          setCode(undefined); // deixa de seguir a sessão, senão repunha-a
+          setSession(null);
+          void endSession(code).finally(() => location.assign('/'));
+        },
+      }} />
+    );
+  }
+
   return (
-    <div className="tv">
+    <div className="tv" style={game.front && !game.front.rolling ? { '--tint': game.front.cat.color } as React.CSSProperties : undefined}>
       <aside className="tv-left"><Leaderboard rows={board} /></aside>
       <main className="tv-main">
         <header className="tv-top">
@@ -474,7 +567,7 @@ export default function TvApp() {
         </section>
       </main>
       <aside className="tv-side">
-        <History history={game.history} onBlock={() => false} onClear={game.actions.clearHistory} />
+        <History history={game.history} onBlock={noBlock} onClear={game.actions.clearHistory} />
       </aside>
       {lobby && (
         <div className="tv-overlay">
@@ -486,8 +579,7 @@ export default function TvApp() {
       {game.countdown && <div className="tv-overlay tv-countdown"><p>{game.front?.cat.name}{game.front?.cat.speed && ' · conta a rapidez'}</p><Countdown /></div>}
       {ended && <div className="tv-overlay"><GameOver rows={board} /></div>}
       {!lobby && !ended && results && round && !turn && (
-        <div className="tv-overlay"><Results players={playing} answers={answers} round={round.n} cat={round.cat} solution={solution} votes={session?.votes}
-          outcome={round.limit && round.revealed ? partyOutcome(round, players) : undefined} /></div>
+        <div className="tv-overlay">{resultsView}</div>
       )}
     </div>
   );

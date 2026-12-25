@@ -141,7 +141,8 @@ export function watchSession(code: string, cb: (s: Session | null) => void) {
   let last: Session | null = null;
   return onValue(at(code), (snap) => {
     const s: Session | null = snap.val();
-    if (s || !last) { last = s ?? last; cb(s); return; }
+    // Sem `tv` também conta como apagada: no /host a TV é jogadora, e ao cair a ligação sobra só o `offline` dela.
+    if (s?.tv || !last) { last = s ?? last; cb(s); return; }
     const { tv, state, host, settings, players, round, scores, turn, wedges } = last;
     void set(at(code), plain({ tv, state, host, settings, players, round, scores, turn, wedges }))
       .then(() => onDisconnect(at(code)).remove());
@@ -159,8 +160,8 @@ export const onCommand = (code: string, cb: (action: Command) => void) =>
 export const setHost = (code: string, host: string | null) => set(at(code, 'host'), host);
 export const removePlayer = (code: string, id: string) => remove(at(code, `players/${id}`));
 export const setState = (code: string, state: Session['state']) => set(at(code, 'state'), state);
-/** Nova ronda: apaga as respostas e os votos da anterior. */
-export const startRound = (code: string, round: RoundInfo) => update(at(code), { round: plain(round), answers: null, votes: null, turn: null, pick: null });
+/** Nova ronda: apaga as respostas e os votos da anterior, e a categoria escolhida, que só vale uma vez. */
+export const startRound = (code: string, round: RoundInfo) => update(at(code), { round: plain(round), answers: null, votes: null, turn: null, pick: null, 'settings/nextCategory': null });
 /** Modo Party: é a vez deste jogador escolher um artista. */
 export const setTurn = (code: string, turn: Turn) => update(at(code), { turn: plain(turn), pick: null, hum: null });
 /** Jogo novo: todos com 0 pontos e sem a ronda do jogo anterior. */
@@ -219,7 +220,7 @@ let stopPresence = () => {};
 
 export async function joinSession(code: string, name: string) {
   const me = await signIn();
-  if (!(await get(at(code, 'tv'))).exists()) throw new Error(`Não há nenhuma sessão ${code}. Confirma o código na TV.`);
+  if (!(await get(at(code, 'tv'))).exists()) throw new Error(`Não há nenhuma sessão ${code}. Confirma o código.`);
   const node = at(code, `players/${me}`);
   const offline = at(code, `players/${me}/offline`);
   // Quem volta mantém a ordem de entrada.
@@ -267,7 +268,7 @@ export function watchPlayerView(code: string, cb: (s: Omit<Session, 'answers'> |
   let exists = true;
   const emit = () => cb(exists ? { ...(view as Session) } : null);
   const subs = [
-    onValue(at(code, 'tv'), (s) => { exists = s.exists(); emit(); }),
+    onValue(at(code, 'tv'), (s) => { exists = s.exists(); view.tv = s.val() ?? undefined; emit(); }),
     ...(['state', 'host', 'settings', 'players', 'round', 'scores', 'lyricJobs', 'turn', 'wedges'] as const).map((key) =>
       onValue(at(code, key), (s) => { (view as Record<string, unknown>)[key] = s.val() ?? undefined; emit(); })),
   ];
@@ -279,7 +280,10 @@ export const sendHeard = (code: string, job: string, words: Set<string> | null) 
   set(at(code, `heard/${job}`), words ? [...words].join(' ').slice(0, 4000) : '');
 
 /** Só o anfitrião pode (database.rules.json). */
-export const setSessionSettings = (code: string, settings: Settings) => set(at(code, 'settings'), plain(settings));
+export const setSessionSettings = (code: string, { nextCategory: _, ...settings }: Settings) =>
+  update(at(code, 'settings'), plain(settings)); // sem mexer na categoria escolhida, que muda à parte
+/** Categoria da próxima ronda; null = sorteada. */
+export const setNextCategory = (code: string, key: string | null) => set(at(code, 'settings/nextCategory'), key);
 export const sendCommand = (code: string, action: Command) => push(at(code, 'commands'), { action });
 export const submitAnswer = async (code: string, answer: Answer, timed = false) =>
   set(at(code, `answers/${await signIn()}`), timed ? { ...answer, at: serverTimestamp() } : answer);

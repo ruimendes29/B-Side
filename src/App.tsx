@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sameName, useSettings } from './hooks/useSettings';
 import { useStatus } from './hooks/useStatus';
 import { useGame } from './hooks/useGame';
@@ -17,7 +17,7 @@ import { Progress } from './components/Progress';
 import { History } from './components/History';
 import { SIDE_OPTIONS, Segmented } from './components/Segmented';
 import { decadeLabel } from './components/settings/SongsPanel';
-import { BlockIcon } from './components/icons';
+import { BlockIcon, MenuIcon, PhoneIcon, TvIcon } from './components/icons';
 
 /** Resumo das definições na barra do topo. */
 function sourceLabel(s: Settings) {
@@ -40,7 +40,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const blocked = useMemo(() => new BlockList(settings.blockedArtists), [settings.blockedArtists]);
 
-  const blockArtist = (raw: string) => {
+  const blockArtist = useCallback((raw: string) => {
     const name = String(raw || '').trim();
     if (!normalize(name)) return false;
     if (settings.blockedArtists.some((b) => sameName(b, name))) {
@@ -50,54 +50,71 @@ export default function App() {
     update({ blockedArtists: [...settings.blockedArtists, name] }); // a próxima música já escolhida pode ser deste artista
     setStatus(`${name} está na lista de bloqueados: estas músicas não voltam a aparecer. Podes desfazer nas definições.`);
     return true;
-  };
-  const unblockArtist = (name: string) => update({ blockedArtists: settings.blockedArtists.filter((b) => !sameName(b, name)) });
+  }, [settings.blockedArtists, update, setStatus]);
+  const unblockArtist = useCallback((name: string) => update((s) => ({ blockedArtists: s.blockedArtists.filter((b) => !sameName(b, name)) })), [update]);
 
-  useShortcuts(actions, () => setMenuOpen(false));
+  // Telemóvel: ao abrir as definições o foco vai para lá; ao fechar volta ao botão.
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  useEffect(() => {
+    if (!menuOpen) return;
+    document.querySelector<HTMLElement>('.sidebar-close')?.focus();
+    return () => menuButton.current?.focus();
+  }, [menuOpen]);
+  useShortcuts(actions, closeMenu);
 
   const artist = track?.artists[0];
 
   return (
     <div className={menuOpen ? 'menu-open' : undefined}>
       <div className="app">
-        <Sidebar settings={settings} update={update} setStatus={setStatus} onBlock={blockArtist} onUnblock={unblockArtist} />
+        <Sidebar settings={settings} update={update} setStatus={setStatus} onBlock={blockArtist} onUnblock={unblockArtist} onClose={closeMenu} />
 
-        <main className="main">
+        {/* A cor da categoria sorteada pinta o fundo e o disco. */}
+        <main className="main" style={game.front && !game.front.rolling ? { '--tint': game.front.cat.color } as React.CSSProperties : undefined}>
           <header className="topbar">
-            <button type="button" className="icon-btn menu-btn" aria-label="Definições" onClick={() => setMenuOpen(true)}>
-              <svg viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z" /></svg>
+            <button ref={menuButton} type="button" className="icon-btn menu-btn" aria-label="Definições" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+              <MenuIcon />
             </button>
-            <div className="round">Ronda <span>{round}</span></div>
+            <h2 className="round">{round ? `Ronda ${round}` : 'Nova partida'}</h2>
             <div className="pill">{sourceLabel(settings)}</div>
-            <a className="pill tv-link" href="/tv">📺 Jogar na TV</a>
+            <a className="pill tv-link" href="/tv" title="Jogar na TV"><TvIcon /><span>Jogar na TV</span></a>
+            <a className="pill tv-link" href="/host" title="Jogar só com telemóveis"><PhoneIcon /><span>Só telemóveis</span></a>
           </header>
 
           <section className={`stage${phase === 'playing' ? ' is-playing' : ''}`}>
+            <Card {...game} onReveal={actions.reveal} />
+            {/* Por baixo da carta, no lugar das opções: ao desaparecer não a empurra. */}
             {round === 0 && phase === 'idle' && (
               <div className="side-pick">
                 <span>Categorias</span>
                 <Segmented value={settings.side} options={SIDE_OPTIONS} onChange={(side) => update({ side })} />
               </div>
             )}
-            <Card {...game} onReveal={actions.reveal} />
-            <Progress clip={game.clip} playing={phase === 'playing'} defaultMs={settings.duration * 1000} />
-            <Controls phase={phase} hasTrack={!!track} revealed={revealed}
-              onPlay={actions.play} onReplay={actions.replay} onNext={() => void actions.next()} onReveal={actions.reveal} />
-            {revealed && game.year !== undefined && track?.link && (
-              <a className="open-link" href={track.link} target="_blank" rel="noopener">Abrir na Deezer ↗</a>
-            )}
             {revealed && game.year !== undefined && artist && (
-              <button type="button" className="block-artist" disabled={blocked.has(artist)} onClick={() => blockArtist(artist)}>
-                <BlockIcon /><span>{blocked.has(artist) ? 'Na lista de bloqueados' : `Bloquear ${artist}`}</span>
-              </button>
+              <div className="after-reveal">
+                {track?.link && <a className="open-link" href={track.link} target="_blank" rel="noopener">Abrir na Deezer</a>}
+                <button type="button" className="block-artist" disabled={blocked.has(artist)} onClick={() => blockArtist(artist)}>
+                  <BlockIcon /><span>{blocked.has(artist) ? 'Na lista de bloqueados' : `Bloquear ${artist}`}</span>
+                </button>
+              </div>
             )}
             <p className={`status${status.kind === 'error' ? ' error' : ''}`} role="status" aria-live="polite">{status.text}</p>
           </section>
 
           <History history={game.history} onBlock={blockArtist} onClear={actions.clearHistory} />
+
+          {/* Presos ao fundo, como num leitor de música: as opções e a resposta aparecem sem mexer nos botões. */}
+          <div className={`dock${phase === 'playing' ? ' is-playing' : ''}`}>
+            <Progress clip={game.clip} playing={phase === 'playing'} defaultMs={settings.duration * 1000} />
+            <div className="dock-row">
+              <Controls phase={phase} hasTrack={!!track} revealed={revealed}
+                onPlay={actions.play} onReplay={actions.replay} onNext={() => void actions.next()} onReveal={actions.reveal} />
+            </div>
+          </div>
         </main>
       </div>
-      <div className="scrim" onClick={() => setMenuOpen(false)} />
+      <div className="scrim" onClick={closeMenu} />
     </div>
   );
 }

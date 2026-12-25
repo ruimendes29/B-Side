@@ -1,7 +1,7 @@
 // Deezer: pesquisa de músicas e excertos de 30 s. A API não tem CORS, por isso usamos JSONP.
-import type { ArtistRef, LangKey, Track } from '../types';
+import type { ArtistRef, LangKey, Rival, Track } from '../types';
 import {
-  pick, randInt, yearOf, minYear, cleanTitle, isBadVersion, BAD_CONTEXT, normalize, escapeQuery, store,
+  pick, randInt, yearOf, minYear, cleanTitle, isBadVersion, BAD_CONTEXT, normalize, escapeQuery, shuffle, store,
 } from '../lib/util';
 import { languages } from '../languages/LanguageService';
 import type { BlockList } from './BlockList';
@@ -30,6 +30,7 @@ type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
 // com um valor fixo: compara-se com as outras músicas do mesmo grupo (língua + década, ou a playlist).
 // Cada grupo guarda os ranks das faixas já vistas (id -> rank) no browser.
 const RANK_KEEP = 400;
+const RIVALS = 8; // chegam para achar dois sem empate técnico
 
 class RankStats {
   private readonly stats: Record<string, Record<string, number>>;
@@ -131,7 +132,16 @@ export class DeezerService {
     if (group) this.ranks.remember(group, tracks);
     const min = group ? this.ranks.threshold(group, top) : 0;
     const ok = tracks.filter((t) => this.isUsable(t, blocked, exclude) && extra(t) && (t.rank || 0) >= min);
-    return ok.length ? this.toTrack(pick(ok)) : null;
+    if (!ok.length) return null;
+    const t = pick(ok);
+    return { ...this.toTrack(t), rivals: this.toRivals(t, ok) }; // as outras já vieram no mesmo pedido
+  }
+
+  /** Até RIVALS músicas ao acaso da lista, sem a própria (nem outras edições dela). */
+  toRivals(t: DzTrack, list: DzTrack[]): Rival[] {
+    const own = normalize(cleanTitle(t.title));
+    return shuffle(list.filter((o) => o.rank && o.artist?.name && normalize(cleanTitle(o.title)) !== own)).slice(0, RIVALS)
+      .map((o) => ({ title: cleanTitle(o.title) || o.title, artist: o.artist!.name, rank: o.rank }));
   }
 
   private playlistsFor(query: string, lang: LangKey) {

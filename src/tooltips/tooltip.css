@@ -7,7 +7,7 @@
   z-index: 1000;
   max-width: min(260px, calc(100vw - 16px));
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--tooltip-bg);
   color: var(--tooltip-fg);
   font-size: 13px;

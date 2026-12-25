@@ -1,5 +1,6 @@
 import type { Phase, Track } from '../types';
 import type { CategoryView } from '../hooks/useGame';
+import { coverSize } from '../lib/util';
 import { GlassCard } from './GlassCard';
 
 interface Props {
@@ -14,7 +15,7 @@ interface Props {
 }
 
 const MESSAGES: Record<Phase, string> = {
-  idle: 'Carrega em ▶ para começar',
+  idle: 'Carrega em Tocar para começar',
   loading: 'A escolher uma música…',
   buffering: 'A preparar…',
   playing: 'Que ano é este?',
@@ -49,16 +50,15 @@ export function Card({ phase, track, revealed, year, front, answer, spinning, on
                 <span className="cat-ask">{front.rolling ? '' : front.cat.ask}</span>
               </div>
             )}
-            <div className="q" aria-hidden="true">?</div>
-            <div className="eq" aria-hidden="true"><span /><span /><span /><span /><span /></div>
+            <div className="disc" aria-hidden="true"><span className="disc-label">?</span></div>
             <p>{msg}</p>
           </div>
           <div className={`face back${answer ? ' has-cat' : ''}`}>
-            <div className="back-bg" style={{ backgroundImage: revealed && track?.image ? `url("${track.image}")` : 'none' }} />
+            <div className="back-bg" style={{ backgroundImage: revealed && track?.image ? `url("${coverSize(track.image, 250)}")` : 'none' }} />
             {revealed && track && (
               <div className="back-content">
                 <div className="b-artist">{track.artists.join(', ')}</div>
-                <div className="b-year">{year === undefined ? '…' : year ?? '????'}</div>
+                <div key={year === undefined ? 'wait' : 'year'} className={`b-year${year === undefined ? '' : ' pop'}`}>{year === undefined ? '…' : year ?? '????'}</div>
                 <div className="b-title">{track.title}</div>
                 {showAnswer && (
                   <div className="b-cat" style={catStyle(answer.color)}>

@@ -5,8 +5,8 @@ import { Segmented } from '../Segmented';
 
 export const decadeLabel = (d: number) => (d < 2000 ? `${String(d).slice(2)}s` : `${d}s`);
 
-const MODES = [['decades', 'Por língua e década'], ['playlists', 'Uma playlist'], ['artists', 'Por artista']] as const;
-const TV_MODES = [['party', '🎉 Party'], ...MODES] as const;
+const MODES = [['decades', 'Décadas'], ['playlists', 'Playlist'], ['artists', 'Artistas']] as const;
+const TV_MODES = [['party', 'Party'], ...MODES] as const;
 
 /** `tv`: o modo Party precisa de telemóveis, por isso só aparece nas definições do jogo na TV. */
 export function SongsPanel({ settings, update, setStatus, tv }: { settings: Settings; update: UpdateSettings; setStatus: SetStatus; tv?: boolean }) {
@@ -18,7 +18,7 @@ export function SongsPanel({ settings, update, setStatus, tv }: { settings: Sett
 
   return (
     <section className="panel">
-      <h3>Músicas</h3>
+      <h2>Músicas</h2>
       <Segmented value={settings.mode} options={tv ? TV_MODES : MODES} onChange={(mode) => update({ mode })} />
       {settings.mode === 'party' && (
         <p className="hint">À vez, cada jogador escolhe um artista e todos respondem. Cada cor é um queijinho: ganha quem juntar os 6. Com 4 ou mais jogadores, de 4 em 4 rondas joga-se em equipa.</p>

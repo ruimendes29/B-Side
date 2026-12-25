@@ -26,6 +26,8 @@ export function Whiteboard({ round, onSubmit, sent }: Props) {
   const [hasDrawing, setHasDrawing] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const last = useRef<Point | null>(null);
+  const middle = useRef<Point | null>(null);
+  const box = useRef<DOMRect | null>(null); // medido ao pousar o dedo: medir em cada movimento obrigava a calcular o layout
   const textarea = useRef<HTMLTextAreaElement>(null);
 
   // No modo teclado, abre logo o teclado do telemóvel; ao voltar ao dedo, larga o campo de texto
@@ -50,8 +52,8 @@ export function Whiteboard({ round, onSubmit, sent }: Props) {
     ctx.strokeStyle = '#111';
   }, []);
 
-  const pointOf = (e: React.PointerEvent) => {
-    const r = canvas.current!.getBoundingClientRect();
+  const pointOf = (e: { clientX: number; clientY: number }) => {
+    const r = box.current!;
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
   const line = (a: Point, b: Point) => {
@@ -60,6 +62,26 @@ export function Whiteboard({ round, onSubmit, sent }: Props) {
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
+  };
+
+  /** Curva até meio caminho de `p`, com o ponto anterior a puxar: o traço fica redondo em vez de aos bicos. */
+  const curveTo = (p: Point) => {
+    const from = middle.current!;
+    const prev = last.current!;
+    const mid = { x: (prev.x + p.x) / 2, y: (prev.y + p.y) / 2 };
+    const ctx = canvas.current!.getContext('2d')!;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.quadraticCurveTo(prev.x, prev.y, mid.x, mid.y);
+    ctx.stroke();
+    middle.current = mid;
+    last.current = p;
+  };
+  /** O dedo levantou: falta o bocado entre o último meio e o último ponto. */
+  const endStroke = () => {
+    if (last.current && middle.current) line(middle.current, last.current);
+    last.current = null;
+    middle.current = null;
   };
 
   function clear() {
@@ -109,20 +131,22 @@ export function Whiteboard({ round, onSubmit, sent }: Props) {
             if (mode !== 'draw') return;
             e.preventDefault(); // sem seleção de texto nem foco a começar no quadro
             e.currentTarget.setPointerCapture(e.pointerId);
+            box.current = e.currentTarget.getBoundingClientRect();
             const p = pointOf(e);
             line(p, { x: p.x + 0.01, y: p.y }); // um toque faz um ponto
             last.current = p;
+            middle.current = p;
             setHasDrawing(true);
           }}
           onPointerMove={(e) => {
             if (!last.current) return;
-            const p = pointOf(e);
-            line(last.current, p);
-            last.current = p;
+            // O browser junta vários movimentos num só evento por frame; aqui vêm todos.
+            const moves = e.nativeEvent.getCoalescedEvents?.() ?? [];
+            for (const m of moves.length ? moves : [e]) curveTo(pointOf(m));
           }}
-          onPointerUp={() => { last.current = null; }}
-          onPointerCancel={() => { last.current = null; }}
-          onLostPointerCapture={() => { last.current = null; }}
+          onPointerUp={endStroke}
+          onPointerCancel={endStroke}
+          onLostPointerCapture={endStroke}
         />
         {/* O texto fica por cima do desenho, no mesmo quadro. */}
         <textarea

@@ -8,7 +8,7 @@ export function useShortcuts(actions: Actions, onEscape?: () => void) {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.closest('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
-      const onButton = target.closest('button, a, [role="button"]');
+      const onButton = target.closest('button, a, summary, [role="button"]');
       if (e.code === 'Space' && !onButton) { e.preventDefault(); actions.play(); }
       else if (e.key === 'Enter' && (!onButton || target.classList.contains('card'))) { e.preventDefault(); actions.reveal(); }
       else if (e.key === 'r' || e.key === 'R' || e.key === 'ArrowLeft') actions.replay();

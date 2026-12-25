@@ -1,7 +1,9 @@
+import { memo } from 'react';
 import { Tooltip } from '../tooltips/Tooltip';
 import type { HistoryEntry } from '../types';
 import { languages } from '../languages/LanguageService';
 import { categoryByKey } from '../categories/sides';
+import { coverSize } from '../lib/util';
 import { BlockIcon } from './icons';
 
 interface Props {
@@ -20,7 +22,8 @@ function CategoryDot({ catKey }: { catKey: string }) {
   );
 }
 
-export function History({ history, onBlock, onClear }: Props) {
+/** Com memo: até 200 linhas que não mudam enquanto a roleta roda ou a música toca. */
+export const History = memo(function History({ history, onBlock, onClear }: Props) {
   return (
     <section className="history">
       {/* Antes da lista: com muitas músicas, depois dela deixava de se ver. */}
@@ -34,7 +37,7 @@ export function History({ history, onBlock, onClear }: Props) {
         {history.map((h, i) => (
           <li key={`${h.id}-${i}`}>
             <span className="n">{history.length - i}</span>
-            {h.image ? <img src={h.image} alt="" loading="lazy" /> : <span className="noimg" />}
+            {h.image ? <img src={coverSize(h.image, 120)} alt="" loading="lazy" /> : <span className="noimg" />}
             <span className="info">
               {h.link
                 ? <a className="t" href={h.link} target="_blank" rel="noopener">{h.title}</a>
@@ -54,4 +57,4 @@ export function History({ history, onBlock, onClear }: Props) {
       </ol>
     </section>
   );
-}
+});

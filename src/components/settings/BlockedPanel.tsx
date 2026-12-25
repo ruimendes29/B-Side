@@ -1,3 +1,4 @@
+import { CloseIcon } from '../icons';
 import { Tooltip } from '../../tooltips/Tooltip';
 import { useState } from 'react';
 
@@ -11,7 +12,7 @@ export function BlockedPanel({ blocked, onBlock, onUnblock }: Props) {
   const [name, setName] = useState('');
   return (
     <section className="panel">
-      <h3>Artistas bloqueados</h3>
+      <h2>Artistas bloqueados</h2>
       <form className="block-add" onSubmit={(e) => { e.preventDefault(); if (onBlock(name)) setName(''); }}>
         <input type="text" placeholder="Nome do artista" autoComplete="off" aria-label="Artista a bloquear" value={name} onChange={(e) => setName(e.target.value)} />
         <button type="submit">Bloquear</button>
@@ -20,7 +21,7 @@ export function BlockedPanel({ blocked, onBlock, onUnblock }: Props) {
         {blocked.map((b) => (
           <li key={b}><span>{b}</span>
             <Tooltip content="Desbloquear">
-              <button type="button" aria-label={`Desbloquear ${b}`} onClick={() => onUnblock(b)}>×</button>
+              <button type="button" aria-label={`Desbloquear ${b}`} onClick={() => onUnblock(b)}><CloseIcon /></button>
             </Tooltip>
           </li>
         ))}

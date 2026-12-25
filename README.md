@@ -40,22 +40,29 @@ Antes de cada música é sorteada uma categoria. Escolhe o lado no início (ou n
 | Azul | Cápsula do tempo: o que aconteceu nesse ano? (3 opções, anos afastados) | Cápsula do tempo (4 opções, anos próximos) |
 | Laranja | Qual é o título? (4 opções) | Título da música |
 | Roxo | Completar a letra | Completar a letra |
-| Vermelho | Duelo de êxitos: mais ou menos ouvida do que uma música que já tocou? | Pódio: em que lugar fica entre as que já tocaram? |
+| Vermelho | Duelo de êxitos: mais ou menos ouvida do que outra música? | Pódio: em que lugar fica entre três músicas? |
 | Turquesa | Ao contrário ou Dois segundos: quem canta? (3 opções) | Ao contrário ou Dois segundos: escreve o título |
 
-Cada cor é a mesma pergunta nos dois lados, mais apertada no lado B. A letra sai mais vezes, a última categoria não se repete e as que não saem há mais rondas têm mais hipóteses. O Duelo e o Pódio precisam de músicas já tocadas, por isso não saem logo no início. Em "Ao contrário" o excerto toca de trás para a frente e em "Dois segundos" só se ouve isso; ao revelar, toca normalmente. Os acontecimentos da Cápsula do tempo estão em `src/categories/events.ts`. No Duelo e no Pódio, a pergunta diz a fonte: o **total de sempre no Spotify** (do [kworb.net](https://kworb.net/spotify/), que o atualiza todos os dias; a API do Spotify não dá esse número) ou, se faltar o total de alguma das músicas, o *rank* da **Deezer**, que mede audições recentes. O kworb não tem muitos artistas portugueses antigos. Ao revelar, a carta mostra a resposta certa dessa categoria.
+Cada cor é a mesma pergunta nos dois lados, mais apertada no lado B. A letra sai mais vezes, a última categoria não se repete e as que não saem há mais rondas têm mais hipóteses. No Duelo e no Pódio, as outras músicas são escolhidas ao acaso entre as que ainda não tocaram: da mesma playlist (língua e década) ou, no modo por artista, das 50 mais ouvidas dele. Em "Ao contrário" o excerto toca de trás para a frente e em "Dois segundos" só se ouve isso; ao revelar, toca normalmente. Os acontecimentos da Cápsula do tempo estão em `src/categories/events.ts`. No Duelo e no Pódio, a pergunta diz a fonte: o **total de sempre no Spotify** (do [kworb.net](https://kworb.net/spotify/), que o atualiza todos os dias; a API do Spotify não dá esse número) ou, se faltar o total de alguma das músicas, o *rank* da **Deezer**, que mede audições recentes. O kworb não tem muitos artistas portugueses antigos. Ao revelar, a carta mostra a resposta certa dessa categoria.
 
 ## Jogar na TV
 
 Abre `/tv` na TV e entra com o telemóvel pelo código. Há sempre um só anfitrião, que comanda o jogo.
 
 - **Fechar o browser não tira ninguém do jogo.** O jogador fica como "Desligado", com uma roda a girar no lugar do nome, e volta ao mesmo lugar e aos mesmos pontos quando reabrir. Sai de vez ao fim de 10 minutos, ou logo se carregar em "Sair do jogo".
+- **Escolher a categoria:** no telemóvel, em "Próxima categoria", o anfitrião pode escolher a da ronda seguinte. Vale uma vez; depois volta ao sorteio. Se nenhuma música der para ela, a categoria é sorteada e a TV avisa. Não existe no modo Party.
 - **Passar o anfitrião:** em "Jogadores", o anfitrião carrega em "Tornar anfitrião". Se o anfitrião ficar desligado 30 segundos, passa para o jogador ligado que entrou primeiro.
 - As regras da base de dados estão em `database.rules.json` e publicam-se à mão na consola do Firebase. Publica-as antes de uma versão que as altere.
 
+### Sem TV
+
+Abre `/host` ("Só telemóveis" no topo do site) no telemóvel do anfitrião, escreve o nome e carrega em "Criar jogo". Esse telemóvel faz de TV: mostra o QR, toca a música e mostra as respostas de todos, e o anfitrião também joga nele. Os outros entram em `/j/CODIGO`, como no modo TV.
+
+- O ecrã fica ligado sozinho, quando o browser deixa. Se o anfitrião sair ou recarregar a página, o jogo acaba para todos.
+
 ### Modo Party
 
-O anfitrião escolhe **🎉 Party** em "Músicas", nas definições do jogo no telemóvel. À vez, cada jogador escolhe um artista e **todos** respondem a uma pergunta sobre ele, depois de um "3, 2, 1" e com tempo limitado. Cada cor é um queijinho e ganha quem juntar os 6 primeiro.
+O anfitrião escolhe **Party** em "Músicas", nas definições do jogo no telemóvel. À vez, cada jogador escolhe um artista e **todos** respondem a uma pergunta sobre ele, depois de um "3, 2, 1" e com tempo limitado. Cada cor é um queijinho e ganha quem juntar os 6 primeiro.
 
 | Queijinho | Pergunta (sempre com opções) |
 |---|---|
@@ -78,12 +85,12 @@ As regras estão em `src/multiplayer/party.ts` e os dados das perguntas em `src/
 
 ## Escolher as músicas
 
-**Por língua e década** (modo por defeito)
+**Décadas** (modo por defeito, por língua e década)
 - **Décadas:** escolhe uma ou mais.
 - **Línguas:** cada língua tem um peso. A percentagem ao lado é a probabilidade de a próxima música ser dessa língua. Por exemplo, Inglês 90 e Português 10 dão 90% / 10%. Com "+ Adicionar língua" podes juntar Português (Brasil), Espanhol, Francês, Italiano ou Alemão. Por defeito é 50% Inglês e 50% Português (Portugal). Portugal e Brasil são grupos separados: cada um tem a sua percentagem, as suas playlists e a sua própria fama relativa.
-- Como funciona: para cada língua e década, o site pesquisa playlists públicas da Deezer (ex.: "portugal anos 80", "mpb anos 80", "80s hits"). Só usa as que têm no título sinais dessa língua. Antes de tocar, cada música é confirmada pelo título e pelo país do artista, segundo o MusicBrainz. Assim, Rosalía (Espanha) não entra como música portuguesa, e um artista brasileiro não entra em Portugal (nem o contrário). Quando o MusicBrainz não sabe o país do artista, o site pergunta à **Wikidata** (país de origem, nacionalidade ou, em último caso, a descrição, ex.: "São-Toméan musical duo"). Em Portugal e no Brasil, um artista sem país conhecido fica de fora, porque só o país os distingue. No inglês são aceites artistas de países sem língua na lista, como ABBA ou Kygo. Em contrapartida, uma música em inglês de um artista espanhol ou português (ex.: Shakira) fica de fora do inglês.
+- Como funciona: para cada língua e década, o site pesquisa playlists públicas da Deezer (ex.: "portugal anos 80", "mpb anos 80", "80s hits"). Só usa as que têm no título sinais dessa língua. Antes de tocar, cada música é confirmada pelo título e pelo país do artista, segundo o MusicBrainz. Assim, Rosalía (Espanha) não entra como música portuguesa, e um artista brasileiro não entra em Portugal (nem o contrário). Quando o MusicBrainz não sabe o país do artista ou demora mais de 3 segundos, o site pergunta à **Wikidata** (país de origem, nacionalidade ou, em último caso, a descrição, ex.: "São-Toméan musical duo"). Em Portugal e no Brasil, um artista sem país conhecido fica de fora, porque só o país os distingue. No inglês são aceites artistas de países sem língua na lista, como ABBA ou Kygo. Em contrapartida, uma música em inglês de um artista espanhol ou português (ex.: Shakira) fica de fora do inglês.
 
-**Uma playlist:** cola o link de uma playlist da Deezer.
+**Playlist:** cola o link de uma playlist da Deezer.
 
 **Fama:** filtra as músicas pouco conhecidas. A Deezer dá a cada faixa um *rank* conforme é ouvida, mas uma música portuguesa conhecida tem muito menos ouvintes do que um êxito americano. Por isso cada música é comparada só com as outras da mesma língua e década (ou da mesma playlist): **Conhecidas** aceita as 50% mais ouvidas desse grupo, **Só êxitos** as 20%, **Todas** não filtra. Os ranks vistos ficam guardados no browser e a comparação fica mais certa à medida que se joga.
 
@@ -104,7 +111,7 @@ nl: {
 
 ## Modo por artista
 
-Em "Músicas", escolhe **Por artista**, pesquisa um ou mais artistas e adiciona-os (até 10). Só tocam músicas deles, e as categorias passam a ser sobre o artista, com as mesmas cores:
+Em "Músicas", escolhe **Artistas**, pesquisa um ou mais artistas e adiciona-os (até 10). Só tocam músicas deles, e as categorias passam a ser sobre o artista, com as mesmas cores:
 
 | Cor | Lado A · Iniciante | Lado B · Experiente |
 |---|---|---|
@@ -133,7 +140,7 @@ Também ficam de fora os duetos e as participações ("feat.") desse artista. A 
 
 ## O ano
 
-A Deezer dá muitas vezes o ano de uma compilação ou reedição. Por isso, o site procura também no **MusicBrainz** a primeira edição oficial, ignorando compilações e versões ao vivo, e mostra o ano mais antigo que encontrar. Nas músicas internacionais quase sempre acerta. Nas portuguesas mais antigas os dados são mais pobres e às vezes aparece o ano de uma compilação.
+A Deezer dá muitas vezes o ano de uma compilação ou reedição. Por isso, o site procura também o ano original no **iTunes** (pesquisa pública da Apple, loja portuguesa) e mostra o ano mais antigo que encontrar. Se o iTunes não conhecer a música, pergunta ao **MusicBrainz**, que é mais lento e às vezes não responde. Nas músicas internacionais quase sempre acerta. Nas portuguesas mais antigas os dados são mais pobres e às vezes aparece o ano de uma compilação.
 
 ## Atalhos
 
@@ -152,7 +159,7 @@ A Deezer dá muitas vezes o ano de uma compilação ou reedição. Por isso, o s
 - `src/hooks/useSettings.ts`: definições guardadas e a sua migração
 - `src/categories/`: categorias como classes (`Category.ts`) e os lados A/B (`sides.ts`), normais e do modo por artista
 - `src/languages/`: classe `Language`, as línguas (`definitions.ts`) e o `LanguageService` (detetor de língua, país do artista, sorteio)
-- `src/services/`: Deezer (JSONP), MusicBrainz, Wikidata, LRCLIB (refrão), modo por artista, artistas bloqueados, leitor de áudio e `TrackPicker` (escolha da próxima música)
+- `src/services/`: Deezer (JSONP), iTunes (ano original), MusicBrainz, Wikidata, LRCLIB (refrão), modo por artista, artistas bloqueados, leitor de áudio e `TrackPicker` (escolha da próxima música) e `TrackPool` (reserva de 3 músicas já escolhidas, guardada no browser)
 - `src/lib/`: funções auxiliares, percentagens das línguas e fila de pedidos com pausa
 
 As definições e o histórico ficam guardados no `localStorage` do browser.

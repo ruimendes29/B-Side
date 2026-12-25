@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Track } from './types';
 import { languages } from './languages/LanguageService';
 import { addShare, languageShares, removeShare, setShare } from './lib/shares';
@@ -11,8 +11,10 @@ import { wav } from './services/reverseClip';
 import { hasWon, missingTones, nextPlayer, partyResult, standing, teamsFor } from './multiplayer/party';
 import { AgeCategory, ClosestYearCategory, ExactYearCategory, HitPodiumCategory, PopularityCategory, TimeCapsuleCategory } from './categories/Category';
 import { EVENTS } from './categories/events';
-import { shuffle } from './lib/util';
-import { streamsIn } from './services/SpotifyStreamsService';
+import { coverSize, shuffle } from './lib/util';
+import { itunesYear } from './services/ItunesService';
+import { TrackPool } from './services/TrackPool';
+import { spotifyStreams, streamsIn } from './services/SpotifyStreamsService';
 import { nextHost, sortPlayers } from './multiplayer/players';
 
 const track = (over: Partial<Track> = {}): Track => ({
@@ -150,28 +152,38 @@ describe('new categories', () => {
     expect(a.isAvailable(track({ year: null }), ctx)).toBe(false);
     expect(new Set(Object.values(EVENTS).flat()).size).toBe(Object.values(EVENTS).flat().length);
   });
-  it('compares popularity with songs already played, and keeps the rivals until the answer', () => {
+  it('compares popularity with songs not played yet, and keeps the rivals until the answer', async () => {
     const podium = new HitPodiumCategory('red');
-    const song = (title: string, rank: number, lang: 'pt' | 'en' = 'pt') => ({ title, artist: 'X', rank, lang });
-    const t = track({ rank: 500, lang: 'pt' });
-    expect(podium.isAvailable(t, { ...ctx, past: [song('A', 900), song('B', 510), song('C', 100, 'en')] })).toBe(false); // empate técnico e outra língua
-    const q = podium.question(t, { ...ctx, past: [song('A', 900), song('D', 100)] });
-    expect(q.ask).toContain('«A»');
-    expect(podium.answer(t, { ...ctx, past: [song('Z', 1), song('Y', 2)] })).toBe(q.options![1]);
-    // O total do Spotify que chega depois da pergunta não muda a resposta.
-    t.streams = 1;
+    const song = (title: string, rank: number) => ({ title, artist: 'X', rank });
+    const t = track({ rank: 500, rivals: [song('Tocada', 700), song('A', 900), song('Empate', 510), song('D', 100)] });
+    const past = [{ title: 'Tocada', artist: 'X' }];
+    expect(podium.isAvailable(track({ rank: 500, rivals: t.rivals!.slice(0, 3) }), { ...ctx, past })).toBe(false); // uma já tocou e outra é empate técnico
+    const q = await podium.question(t, { ...ctx, past });
+    expect(q.ask).toMatch(/^Ultimamente, na Deezer,.*«A».*«D»/);
     expect(podium.answer(t, ctx)).toBe(q.options![1]);
+    t.rivals = [song('Z', 1), song('Y', 2)];
+    expect((await podium.question(t, ctx)).ask).toBe(q.ask); // pedida outra vez: as mesmas adversárias
   });
-  it('uses all-time Spotify totals only when every song has one', () => {
+  it('uses all-time Spotify totals only when every song has one', async () => {
+    const totals: Record<string, number> = { A: 1_500_000_000, C: 40_000_000 };
+    const spy = vi.spyOn(spotifyStreams, 'artist').mockResolvedValue((title) => totals[title]);
     const podium = new HitPodiumCategory('red');
-    const past = [{ title: 'A', artist: 'X', rank: 900, streams: 1_500_000_000 }, { title: 'B', artist: 'X', rank: 100 }, { title: 'C', artist: 'X', rank: 300, streams: 40_000_000 }];
-    const t = track({ rank: 950, streams: 2_000_000 });
-    const q = podium.question(t, { ...ctx, past });
+    const song = (title: string, rank: number) => ({ title, artist: 'X', rank });
+    const t = track({ rank: 950, streams: 2_000_000, rivals: [song('A', 800), song('C', 300)] });
+    const q = await podium.question(t, ctx);
     expect(q.ask).toMatch(/^No Spotify, desde sempre,.*«A».*«C»/);
     const answer = podium.answer(t, ctx);
     expect(answer).toBe('3.º: a menos ouvida (2 milhões contra 1,5 mil milhões contra 40 milhões)');
     expect(podium.correctOption(t, q.options!, answer)).toBe(2);
-    expect(podium.question(track({ rank: 950, streams: 2_000_000 }), { ...ctx, past: past.slice(0, 2) }).ask).toMatch(/^Ultimamente, na Deezer,/);
+    // Sem tempo para preparar: não espera pelo Spotify, e a preparação atrasada não muda a resposta.
+    const rushed = track({ rank: 950, streams: 2_000_000, rivals: t.rivals });
+    const late = podium.question(rushed, ctx);
+    expect((await podium.question(rushed, { ...ctx, hurry: true })).ask).toMatch(/^Ultimamente, na Deezer,/);
+    await late;
+    expect(podium.answer(rushed, ctx)).toBe('1.º: a mais ouvida');
+    const noTotal = track({ rank: 950, streams: 2_000_000, rivals: [song('A', 800), song('B', 300)] });
+    expect((await podium.question(noTotal, ctx)).ask).toMatch(/^Ultimamente, na Deezer,/);
+    spy.mockRestore();
   });
   it('finds a song in the Spotify totals across editions', () => {
     const of = streamsIn([['99 Luftballons - Remastered 2024', 684], ['99 Luftballons', 12], ['Hello - Live', 9], ['*Tusa (feat. Nicki Minaj)', 5], ['!!!', 3]]);
@@ -414,4 +426,56 @@ describe('scoring', () => {
     const answers = { a: { round: 2, choice: 1 }, b: { round: 2, choice: 0 }, c: { round: 1, choice: 1 } };
     expect(roundWinners(choice, answers, votes)).toEqual(['a']);
   });
+});
+
+describe('track pool', () => {
+  const fakeStorage = () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v) });
+  };
+  const picker = () => { let n = 0; return async () => track({ id: `dz${++n}`, year: null, chorus: { shown: 'a', hidden: ['b'] } }); };
+
+  it('survives a reload, without the lyrics and without songs already played', async () => {
+    fakeStorage();
+    const pool = new TrackPool('k', new Set());
+    await pool.fill(picker());
+    expect(pool.ids).toEqual(['dz1', 'dz2', 'dz3']);
+    pool.hold(pool.take()!); // a próxima ronda, ainda por tocar
+    pool.giveBack([pool.take()!]);
+    expect(pool.ids).toEqual(['dz2', 'dz3']);
+    pool.hold(track({ id: 'dz1' }));
+    const again = new TrackPool('k', new Set(['dz2']));
+    expect(again.ids).toEqual(['dz1', 'dz3']);
+    const first = again.take()!;
+    expect(first.chorus).toBeUndefined();
+    expect(await first.yearPromise).toBe(1987);
+    expect(new TrackPool('outras definições', new Set()).ids).toEqual([]);
+  });
+  it('drops songs picked with the old settings', async () => {
+    fakeStorage();
+    const pool = new TrackPool('k', new Set());
+    const filling = pool.fill(picker());
+    pool.reset('k2');
+    await filling;
+    expect(pool.ids).toEqual([]);
+    await pool.fill(picker());
+    expect(pool.ids).toHaveLength(3);
+  });
+});
+
+it('takes the oldest iTunes edition of the same song by the same artist', () => {
+  const songs = [
+    { artistName: 'Rod Stewart', trackName: 'Sailing (2008 Remaster)', releaseDate: '1975-08-15T07:00:00Z' },
+    { artistName: 'Rod Stewart', trackName: 'Sailing (Live)', releaseDate: '1970-01-01T00:00:00Z' },
+    { artistName: 'Christopher Cross', trackName: 'Sailing', releaseDate: '1960-01-01T00:00:00Z' },
+    { artistName: 'Rod Stewart', trackName: 'Sailing', releaseDate: '1989-01-01T00:00:00Z' },
+  ];
+  const stray = { artistName: 'Rod Stewart', trackName: 'Sailing', releaseDate: '1966-01-01T00:00:00Z' };
+  expect(itunesYear([stray, ...Array(8).fill(songs[0])], 'Rod Stewart', 'Sailing')).toBe(1975); // um registo solto não conta
+  expect(itunesYear(songs, 'Rod Stewart', 'Sailing')).toBe(1975);
+  expect(itunesYear(songs, 'Outro', 'Sailing')).toBeNull();
+});
+
+it('asks Deezer for smaller covers', () => {
+  expect(coverSize('https://cdn/images/cover/abc/1000x1000-000000-80-0-0.jpg', 120)).toBe('https://cdn/images/cover/abc/120x120-000000-80-0-0.jpg');
 });

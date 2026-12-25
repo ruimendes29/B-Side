@@ -61,7 +61,10 @@ class PartyService {
     }));
     const lines = (await lyrics.lines(artist.name, track.title)) ?? [];
     const line = lines.find((l) => !normalize(l).includes(normalize(track.title))) ?? null;
-    track.party = { albums: famousAlbums(albums), line, ...lesserHits(track, others) };
+    // De preferência músicas que ainda não tocaram.
+    const freshTitles = new Set(fresh.map((t) => cleanTitle(t.title)));
+    const unplayed = lesserHits(track, others.filter((o) => freshTitles.has(o.title)));
+    track.party = { albums: famousAlbums(albums), line, ...(unplayed.lesser.length ? unplayed : lesserHits(track, others)) };
     return track;
   }
 }

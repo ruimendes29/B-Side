@@ -2,6 +2,7 @@
 // No telemóvel as opções são botões; na TV, ao revelar, cada opção mostra quem a escolheu.
 import { useEffect, useState } from 'react';
 import type { Chorus } from '../types';
+import { CheckIcon, CloseIcon } from './icons';
 
 interface Props {
   /** Cor da categoria (variável --cat-*). */
@@ -55,12 +56,15 @@ export function GlassCard({ color, options, correct = -1, delayMs = 0, lyric, re
                 <span className="choice-letter" aria-hidden="true">{String.fromCharCode(65 + i)}</span>
                 <span className="choice-text">{o}</span>
                 {votes?.[i]?.length ? <span className="choice-votes">{votes[i].map((n, k) => <span key={k} className="vote-pill">{n}</span>)}</span> : null}
+                {/* Além da cor, um símbolo: a certa e a que escolheste, se falhaste. */}
+                {state === 'correct' && <span className="choice-mark"><CheckIcon /><span className="sr-only">Certa</span></span>}
+                {state === 'wrong' && i === picked && <span className="choice-mark"><CloseIcon /><span className="sr-only">Errada</span></span>}
               </>
             );
             return (
               <li key={i} className={[state, i === picked ? 'picked' : ''].filter(Boolean).join(' ') || undefined}>
                 {onPick
-                  ? <button type="button" className="choice-btn" aria-pressed={i === picked} onClick={() => onPick(i)}>{content}</button>
+                  ? <button type="button" className="choice-btn" aria-pressed={i === picked} onClick={() => { navigator.vibrate?.(10); onPick(i); }}>{content}</button>
                   : content}
               </li>
             );

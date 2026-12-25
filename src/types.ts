@@ -22,6 +22,8 @@ export interface Settings {
   blockedArtists: string[];
   fame: Fame;
   side: SideChoice;
+  /** TV: categoria que o anfitrião escolheu para a próxima ronda (chave); sem ela, sorteia-se. A TV apaga-a ao usar. */
+  nextCategory?: string;
   ptSplit?: boolean;
 }
 
@@ -34,6 +36,9 @@ export interface Plays {
   /** Total de sempre no Spotify, quando se sabe. */
   streams?: number;
 }
+
+/** Outra música, para comparar audições. */
+export interface Rival extends Plays { title: string; artist: string }
 
 /** Dados do modo por artista, para as categorias. */
 export interface ArtistFacts {
@@ -77,6 +82,8 @@ export interface Track extends Plays {
   party?: PartyFacts;
   /** Títulos de outras músicas do mesmo artista (modos por artista e Party), para opções erradas. */
   others?: string[];
+  /** Músicas ao acaso, por tocar, para o Duelo e o Pódio: da mesma playlist (língua e década) ou do mesmo artista. */
+  rivals?: Rival[];
   /** Refrão do LRCLIB, para a categoria da letra (null sem refrão claro). */
   chorus?: Chorus | null;
   /** Acaba quando se sabe se há verso para a letra (o Whisper corre em segundo plano). */
@@ -85,7 +92,7 @@ export interface Track extends Plays {
   streamsCheck?: Promise<void>;
 }
 
-export interface HistoryEntry extends Plays {
+export interface HistoryEntry {
   id: string;
   title: string;
   artist: string;
