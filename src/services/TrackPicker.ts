@@ -108,7 +108,8 @@ export class TrackPicker {
 
     if (s.mode === 'artists') {
       if (!s.artists.length) throw new Error('Escolhe pelo menos um artista nas definições.');
-      return artistMode.pickTrack({ artists: s.artists, exclude, blocked, top });
+      const track = await artistMode.pickTrack({ artists: s.artists, exclude, blocked, top });
+      return track.facts ? track : { ...track, yearPromise: this.resolveYear(track) };
     }
 
     if (s.mode === 'party') {

@@ -9,7 +9,9 @@ import { deezer, rankThreshold, type DzTrack } from './DeezerService';
 import { musicBrainz, type StudioAlbum } from './MusicBrainzService';
 import { BlockList } from './BlockList';
 
+// O MusicBrainz está muitas vezes em baixo: sem ele joga-se na mesma, só sem as perguntas do álbum e da idade.
 interface ArtistIndex {
+  /** Vazio se o MusicBrainz não respondeu ou não conhece o artista. */
   studio: StudioAlbum[];
   byId: Map<string, StudioAlbum>;
   tracks: DzTrack[];
@@ -24,8 +26,8 @@ const NO_BLOCKS = new BlockList([]);
 
 export class ArtistModeService {
   private readonly indexes = new Map<number, Promise<ArtistIndex>>();
-  // Álbum de estúdio de cada música (null = só saiu em singles, ao vivo, compilações…).
-  private readonly appearances = new Map<number, Promise<{ albumId: string; trackNo: number | null } | null>>();
+  // Álbum de estúdio de cada música (null = só saiu em singles, ao vivo, compilações…; undefined = o MusicBrainz não respondeu).
+  private readonly appearances = new Map<number, Promise<{ albumId: string; trackNo: number | null } | null | undefined>>();
 
   /** Discografia de um artista: álbuns de estúdio por ordem e as músicas mais ouvidas na Deezer. */
   private index(artist: ArtistRef) {
@@ -38,30 +40,38 @@ export class ArtistModeService {
   }
 
   private async buildIndex(artist: ArtistRef): Promise<ArtistIndex> {
-    const [top, mb] = await Promise.all([deezer.artistTop(artist.id), musicBrainz.artist(artist.name)]);
-    if (!mb) throw new Error(`Não encontrei a discografia de ${artist.name} no MusicBrainz.`);
-    const studio = await musicBrainz.studioAlbums(mb.id);
-    if (!studio.length) throw new Error(`O MusicBrainz não tem álbuns de estúdio de ${artist.name}.`);
+    const [top, { mb, studio }] = await Promise.all([
+      deezer.artistTop(artist.id),
+      this.discography(artist.name).catch(() => {
+        this.indexes.delete(artist.id); // em baixo: tenta de novo na próxima música
+        return { mb: null, studio: [] };
+      }),
+    ]);
     return {
       studio,
       byId: new Map(studio.map((a) => [a.id, a])),
       tracks: top.filter((t) => deezer.isUsable(t, NO_BLOCKS)),
-      born: mb.born,
-      group: isGroupType(mb.type),
+      born: mb?.born ?? null,
+      group: isGroupType(mb?.type ?? null),
     };
+  }
+
+  private async discography(name: string) {
+    const mb = await musicBrainz.artist(name);
+    return { mb, studio: mb ? await musicBrainz.studioAlbums(mb.id) : [] };
   }
 
   private appearance(idx: ArtistIndex, artist: ArtistRef, t: DzTrack) {
     if (!this.appearances.has(t.id)) {
       this.appearances.set(t.id, musicBrainz.studioAppearance(artist.name, cleanTitle(t.title) || t.title, idx.byId).catch(() => {
         this.appearances.delete(t.id); // erro de rede: não fica guardado
-        return null;
+        return undefined;
       }));
     }
     return this.appearances.get(t.id)!;
   }
 
-  /** Uma música (ao acaso) de um dos artistas, com os dados para as perguntas. */
+  /** Uma música (ao acaso) de um dos artistas, com os dados para as perguntas. Sem o MusicBrainz vem sem `facts` nem ano. */
   async pickTrack({ artists, exclude, blocked, top = 1 }: { artists: ArtistRef[]; exclude: Set<string>; blocked: BlockList; top?: number }): Promise<Track> {
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 15; attempt++) {
@@ -76,7 +86,8 @@ export class ArtistModeService {
         && !blocked.has(src.name));
       if (!ok.length) continue;
       const t = pick(ok);
-      const found = await this.appearance(idx, src, t);
+      const found = idx.studio.length ? await this.appearance(idx, src, t) : undefined;
+      if (found === undefined) return this.plainTrack(t, src, idx, exclude);
       const album = found && idx.byId.get(found.albumId);
       if (!found || !album) { exclude.add(`dz${t.id}`); continue; } // não está em nenhum álbum de estúdio
       return this.toTrack(t, src, idx, album, exclude);
@@ -85,18 +96,23 @@ export class ArtistModeService {
       : new Error('Não encontrei músicas destes artistas em álbuns de estúdio. Experimenta outros artistas ou outro filtro de fama.');
   }
 
-  private toTrack(t: DzTrack, src: ArtistRef, idx: ArtistIndex, album: StudioAlbum, played: Set<string>): Track {
-    // Músicas do mesmo artista por tocar, ao acaso; a de "mais ou menos ouvida?" sem empate técnico.
-    const rivals = deezer.toRivals(t, idx.tracks.slice(0, RIVALS_TOP).filter((o) => !played.has(`dz${o.id}`)));
-    const rival = rivals.find((o) => t.rank && clear(o.rank!, t.rank)) ?? null;
+  private plainTrack(t: DzTrack, src: ArtistRef, idx: ArtistIndex, played: Set<string>): Track {
     return {
       ...deezer.toTrack(t),
-      rivals,
+      rivals: deezer.toRivals(t, idx.tracks.slice(0, RIVALS_TOP).filter((o) => !played.has(`dz${o.id}`))), // por tocar, ao acaso
       artists: [t.artist?.name || src.name],
+      others: otherTitles(t.title, idx.tracks.map((o) => o.title)),
+    };
+  }
+
+  private toTrack(t: DzTrack, src: ArtistRef, idx: ArtistIndex, album: StudioAlbum, played: Set<string>): Track {
+    const plain = this.plainTrack(t, src, idx, played);
+    const rival = plain.rivals!.find((o) => t.rank && clear(o.rank!, t.rank)) ?? null; // sem empate técnico
+    return {
+      ...plain,
       album: album.title,
       year: album.year, // ano original do álbum de estúdio
       yearPromise: Promise.resolve(album.year),
-      others: otherTitles(t.title, idx.tracks.map((o) => o.title)),
       facts: {
         source: src.name,
         albumName: album.title,

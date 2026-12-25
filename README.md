@@ -123,7 +123,7 @@ Em "Músicas", escolhe **Artistas**, pesquisa um ou mais artistas e adiciona-os 
 | Vermelho | Mais ou menos ouvida do que outra música do artista? | Pódio |
 | Turquesa | Ao contrário ou Dois segundos: que música é? (4 opções) | Ao contrário ou Dois segundos: escreve o título |
 
-- As músicas, os excertos e a fama vêm da Deezer (as mais ouvidas de cada artista). Os **álbuns de estúdio**, a sua ordem, o ano original e o número da faixa vêm do **MusicBrainz**, porque a Deezer mistura álbuns de estúdio com edições de aniversário, ao vivo e compilações, e dá muitas vezes o ano da reedição.
+- As músicas, os excertos e a fama vêm da Deezer (as mais ouvidas de cada artista). Os **álbuns de estúdio**, a sua ordem, o ano original e o número da faixa vêm do **MusicBrainz**, porque a Deezer mistura álbuns de estúdio com edições de aniversário, ao vivo e compilações, e dá muitas vezes o ano da reedição. Se o MusicBrainz estiver em baixo, joga-se na mesma: o ano vem do iTunes e da Deezer e não saem as perguntas do álbum e da idade.
 - Só entram músicas que saíram num álbum de estúdio. O ano é o do álbum.
 - "Completar o refrão" mostra o verso que mais se repete na letra (do LRCLIB) com as últimas 2 ou 3 palavras em branco. A letra é lida no momento e não é guardada.
 - Se uma categoria não tiver dados para aquela música (ex.: sem refrão claro ou menos de 3 álbuns), o site sorteia outra.

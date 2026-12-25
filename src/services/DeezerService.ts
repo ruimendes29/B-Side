@@ -1,7 +1,7 @@
 // Deezer: pesquisa de músicas e excertos de 30 s. A API não tem CORS, por isso usamos JSONP.
 import type { ArtistRef, LangKey, Rival, Track } from '../types';
 import {
-  pick, randInt, yearOf, minYear, cleanTitle, isBadVersion, BAD_CONTEXT, normalize, escapeQuery, shuffle, store,
+  pick, randInt, yearOf, minYear, cleanTitle, isBadVersion, BAD_CONTEXT, normalize, escapeQuery, shuffle, sleep, store,
 } from '../lib/util';
 import { languages } from '../languages/LanguageService';
 import type { BlockList } from './BlockList';
@@ -65,6 +65,13 @@ export function rankThreshold(ranks: number[], top: number) {
 
 interface PickOptions { extra?: (t: DzTrack) => boolean; group?: string; top?: number }
 
+/** Falha passageira: vale a pena repetir até `retries` vezes. */
+class BusyError extends Error {
+  constructor(message: string, readonly retries: number) { super(message); }
+}
+const QUOTA = 4; // código da Deezer para mais de 50 pedidos em 5 s
+const RETRY_MS = 1500;
+
 export class DeezerService {
   private seq = 0;
   private readonly ranks: RankStats;
@@ -78,8 +85,19 @@ export class DeezerService {
     this.ranks = new RankStats('dz_ranks2');
   }
 
-  /** Pedido JSONP à API da Deezer. */
-  get<T = Json>(path: string, params: Record<string, string | number> = {}): Promise<T> {
+  /** Pedido à API da Deezer; repete se ela recusar por limite de pedidos ou se a rede falhar. */
+  async get<T = Json>(path: string, params: Record<string, string | number> = {}): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.jsonp<T>(path, params);
+      } catch (e) {
+        if (!(e instanceof BusyError) || attempt > e.retries) throw e;
+        await sleep(RETRY_MS * attempt);
+      }
+    }
+  }
+
+  private jsonp<T>(path: string, params: Record<string, string | number>): Promise<T> {
     return new Promise((resolve, reject) => {
       const cb = `__dz_${Date.now()}_${this.seq++}`;
       const w = window as unknown as Record<string, (data: Json) => void>;
@@ -92,9 +110,9 @@ export class DeezerService {
       };
       const timer = setTimeout(() => finish(new Error('A Deezer não respondeu. Tenta de novo.')), 12000);
       w[cb] = (data) => (data?.error
-        ? finish(new Error(`Deezer: ${data.error.message || 'erro'}`))
+        ? finish(data.error.code === QUOTA ? new BusyError('A Deezer está ocupada. Tenta de novo.', 3) : new Error(`Deezer: ${data.error.message || 'erro'}`))
         : finish(null, data));
-      script.onerror = () => finish(new Error('Não foi possível contactar a Deezer.'));
+      script.onerror = () => finish(new BusyError('Não foi possível contactar a Deezer.', 1));
       const qs = new URLSearchParams({ ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])), output: 'jsonp', callback: cb });
       script.src = `${API}${path}?${qs}`;
       document.head.appendChild(script);

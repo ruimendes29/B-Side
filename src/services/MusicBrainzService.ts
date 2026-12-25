@@ -28,7 +28,7 @@ interface MbArtist { id: string; name: string; score: number; country?: string; 
 
 export class MusicBrainzService {
   // O MusicBrainz aceita no máximo ~1 pedido por segundo.
-  private readonly http = new RequestQueue({ name: 'MusicBrainz', gapMs: 1100, retryStatus: 503, retries: 2, retryDelayMs: (a) => 1200 * (a + 1) });
+  private readonly http = new RequestQueue({ name: 'MusicBrainz', gapMs: 1100, retryStatus: 503, retries: 2, retryDelayMs: (a) => 1200 * (a + 1), pauseMs: 60_000 });
   // País e tipo de cada artista, guardados no browser para não repetir pedidos.
   // Entradas antigas são só o país em texto ('' = desconhecido) e não têm o tipo.
   private readonly artistCache = store.get<Record<string, ArtistInfo | string>>('mb_artists', {});

@@ -16,6 +16,10 @@ import { itunesYear } from './services/ItunesService';
 import { TrackPool } from './services/TrackPool';
 import { spotifyStreams, streamsIn } from './services/SpotifyStreamsService';
 import { nextHost, sortPlayers } from './multiplayer/players';
+import { RequestQueue } from './lib/RequestQueue';
+import { ArtistModeService } from './services/ArtistModeService';
+import { deezer } from './services/DeezerService';
+import { musicBrainz } from './services/MusicBrainzService';
 
 const track = (over: Partial<Track> = {}): Track => ({
   id: 'dz1', deezerId: 1, title: 'Song', artists: ['Artist'], year: 1987, yearPromise: Promise.resolve(1987), preview: '', ...over,
@@ -478,4 +482,35 @@ it('takes the oldest iTunes edition of the same song by the same artist', () => 
 
 it('asks Deezer for smaller covers', () => {
   expect(coverSize('https://cdn/images/cover/abc/1000x1000-000000-80-0-0.jpg', 120)).toBe('https://cdn/images/cover/abc/120x120-000000-80-0-0.jpg');
+});
+
+describe('services down', () => {
+  it('retries network errors, then refuses at once while paused', async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', fetch);
+    const http = new RequestQueue({ name: 'X', gapMs: 0, retryStatus: 503, retries: 2, retryDelayMs: () => 0, pauseMs: 1000 });
+    await expect(http.fetchJson('u')).rejects.toThrow('X sem resposta');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await expect(http.fetchJson('u')).rejects.toThrow('X em baixo');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    fetch.mockResolvedValue({ ok: true, json: async () => 1 });
+    await expect(http.fetchJson('u')).resolves.toBe(1);
+    now.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  it('artist mode still picks a song without MusicBrainz, and tries it again later', async () => {
+    const song = (id: number) => ({ id, title: `Song ${id}`, preview: 'p', rank: id * 1000, artist: { name: 'Coldplay' } });
+    vi.spyOn(deezer, 'artistTop').mockResolvedValue([1, 2, 3, 4].map(song));
+    const mb = vi.spyOn(musicBrainz, 'artist').mockRejectedValue(new Error('em baixo'));
+    const mode = new ArtistModeService();
+    const pickOne = () => mode.pickTrack({ artists: [{ id: 1, name: 'Coldplay' }], exclude: new Set(), blocked: new BlockList([]) });
+    const t = await pickOne();
+    expect(t.facts).toBeUndefined();
+    expect(t.others).toHaveLength(3);
+    expect(ARTIST_SIDES.beginner.draw({ artistNames: ['Coldplay'], decades: [] }, t)).toBeTruthy();
+    await pickOne();
+    expect(mb).toHaveBeenCalledTimes(2);
+    vi.restoreAllMocks();
+  });
 });
