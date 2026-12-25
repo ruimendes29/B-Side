@@ -16,6 +16,7 @@ import { itunesYear } from './services/ItunesService';
 import { TrackPool } from './services/TrackPool';
 import { spotifyStreams, streamsIn } from './services/SpotifyStreamsService';
 import { nextHost, sortPlayers } from './multiplayer/players';
+import { isIos } from './services/WhisperService';
 import { RequestQueue } from './lib/RequestQueue';
 import { ArtistModeService } from './services/ArtistModeService';
 import { deezer } from './services/DeezerService';
@@ -482,6 +483,15 @@ it('takes the oldest iTunes edition of the same song by the same artist', () => 
 
 it('asks Deezer for smaller covers', () => {
   expect(coverSize('https://cdn/images/cover/abc/1000x1000-000000-80-0-0.jpg', 120)).toBe('https://cdn/images/cover/abc/120x120-000000-80-0-0.jpg');
+});
+
+describe('whisper', () => {
+  it('runs on the server for iPhone and iPad, where the page would be killed', () => {
+    expect(isIos('Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15', 5)).toBe(true);
+    expect(isIos('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 5)).toBe(true);
+    expect(isIos('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 0)).toBe(false);
+    expect(isIos('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/143.0.0.0', 10)).toBe(false);
+  });
 });
 
 describe('services down', () => {
