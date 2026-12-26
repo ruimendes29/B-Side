@@ -1,0 +1,69 @@
+.board-stage { position: relative; isolation: isolate; }
+.die.cube-view {
+  display: block; container-type: inline-size; perspective: 500px;
+  background: transparent; border-radius: 0; pointer-events: none;
+}
+.cube-body {
+  display: block; position: relative; font-size: 90cqi; width: 1em; height: 1em; margin: 5%;
+  transform-style: preserve-3d;
+  transform: rotateX(-10deg) rotateY(-12deg) rotateX(var(--rx)) rotateY(var(--ry));
+}
+.cube-body > span {
+  position: absolute; inset: 0; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  padding: 10%; place-items: center; border-radius: 12%; backface-visibility: hidden;
+  background: linear-gradient(140deg, white 24%, #d7e3df);
+  box-shadow: inset 0 0 .025em #45574e, inset 0 -.03em .05em #0003, inset .02em .02em .03em white;
+}
+.cube-body i {
+  width: 76%; aspect-ratio: 1; background: #16221d; border-radius: 50%;
+  box-shadow: inset 0 .025em .03em #000, inset 0 -.025em .04em #627469, 0 .015em white;
+}
+.cube-body span:first-child i { background: #138045; }
+.flick-die {
+  position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%);
+  display: grid; justify-items: center; gap: 12px; padding: 16px;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  background: radial-gradient(ellipse, #000a, transparent 70%); border: none; cursor: grab;
+}
+.flick-die strong, .flying-die small {
+  color: #101914; background: var(--accent, var(--green)); padding: .35em .8em; border-radius: 30px;
+  font-size: 15px; font-weight: 800; white-space: nowrap;
+}
+.flick-die:active { cursor: grabbing; }
+.flick-die:active .cube-body { transform: rotateX(-18deg) rotateY(115deg); }
+.flying-dice {
+  position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: center;
+  justify-content: center; pointer-events: none;
+}
+.flying-die {
+  display: grid; place-items: center; position: relative; gap: 8px; padding: 1.4vh;
+  animation: dice-land var(--flight) both;
+}
+.flying-die small { max-width: 13vh; overflow: hidden; text-overflow: ellipsis; font-size: 2vh; }
+.flying-die::before {
+  content: ''; position: absolute; width: 100%; height: 100%;
+  background: radial-gradient(ellipse, #000b, transparent 70%); z-index: -1;
+}
+.tv-turn .flying-die .die { width: 10vh; height: 10vh; }
+.flying-die .cube-body { animation: dice-tumble var(--flight) cubic-bezier(.15,.55,.42,1) both; }
+.flying-dice:has(.flying-die) { animation: board-lock var(--flight, 1200ms) step-end; }
+@keyframes board-lock { from { pointer-events: auto; } to { pointer-events: none; } }
+@keyframes dice-land {
+  0% { transform: translate(-45%, 92%) scale(.9); }
+  24% { transform: translate(-15%, -48%) scale(1.48); }
+  44% { transform: translate(10%, 0) scale(.96); }
+  56% { transform: translate(8%, -18%) scale(1.18); }
+  68% { transform: translate(3%, 0) scale(.98); }
+  76% { transform: translateY(-4%); }
+  82%, 95% { transform: none; opacity: 1; }
+  100% { opacity: 0; visibility: hidden; }
+}
+@keyframes dice-tumble {
+  from { transform: rotateX(710deg) rotateY(-372deg) rotateX(var(--rx)) rotateY(var(--ry)); }
+  to { transform: rotateX(-10deg) rotateY(-12deg) rotateX(var(--rx)) rotateY(var(--ry)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flying-die .cube-body { animation: none; }
+  .flying-die { animation-name: dice-still; }
+}
+@keyframes dice-still { 0%, 96% { opacity: 1; } 100% { visibility: hidden; } }

@@ -8,7 +8,7 @@ import { cleanDecoys, decoyPrompt } from './services/TitleDecoyService';
 import { ARTIST_SIDES, PARTY_SIDE, PARTY_TONES, SIDES } from './categories/sides';
 import { famousAlbums, lesserHits } from './services/PartyService';
 import { wav } from './services/reverseClip';
-import { BOARD, CELLS, canAnswer, hasWon, helpFor, hubOf, missingAt, movesFor, partyResult, standing, stepsBetween, teamsFor } from './multiplayer/party';
+import { BOARD, CELLS, CENTER, afterRolls, canAnswer, hasWon, helpFor, branches, missingAt, movesFor, partyResult, standing, routeTo, teamsFor } from './multiplayer/party';
 import { AgeCategory, ClosestYearCategory, ExactYearCategory, HitPodiumCategory, PopularityCategory, TimeCapsuleCategory } from './categories/Category';
 import { EVENTS } from './categories/events';
 import { coverSize, shuffle } from './lib/util';
@@ -344,21 +344,52 @@ describe('party', () => {
     for (let i = 0; i < 20; i++) expect(PARTY_SIDE.draw(ctx, full, Math.random, ['party_hit'], ['purple'])!.tone).toBe('purple');
     expect(PARTY_SIDE.draw(ctx, track(), Math.random, [], ['purple'])!.key).toBe('closest');
   });
-  it('has a ring with one way in to each wedge and squares that do not overlap', () => {
+  it('has a ring with two ways in to each wedge and squares that do not overlap', () => {
     expect(BOARD.map((q) => q.tone).filter(Boolean)).toEqual(PARTY_TONES);
-    const all = [...CELLS, ...PARTY_TONES.map(hubOf)];
+    const all = CELLS;
     all.forEach(([x, y], i) => {
       expect(Math.min(x, y, 100 - x, 100 - y)).toBeGreaterThan(5);
       all.slice(0, i).forEach(([a, b]) => expect(Math.hypot(a - x, b - y)).toBeGreaterThan(8.8));
     });
   });
-  it('offers the squares at the distance of the die, both ways, and the missing wedges on the way', () => {
-    const all = Object.fromEntries(PARTY_TONES.map((t) => [t, true as const]));
-    expect(movesFor(2, 4, all)).toEqual([6, 28]);
-    expect(movesFor(2, 4, {})).toEqual([5, 0, 6, 28]);
-    expect(movesFor(undefined, 5, { yellow: true })).toEqual([25, 5]);
-    expect(missingAt(5, { yellow: true })).toBeUndefined();
-    expect([stepsBetween(28, 2), stepsBetween(2, 28), stepsBetween(3, 3)]).toEqual([4, -4, 0]);
+  it('starts everyone at the center with six exits and counts the first step', () => {
+    expect(movesFor(undefined, 1)).toEqual(branches.map(b => b.hub));
+    for (let die = 1; die <= 6; die++) {
+      const moves = movesFor(undefined, die);
+      expect(moves.length).toBeGreaterThan(0);
+      for (const to of moves) {
+        const path = routeTo(CENTER, to, die);
+        expect(path.length).toBe(die);
+        expect(BOARD[path[0]].tone).toBeTruthy();
+        expect(path).not.toContain(CENTER);
+      }
+    }
+  });
+  it('never returns to or crosses the starting center', () => {
+    for (const from of BOARD.keys()) for (let die = 1; die <= 6; die++) {
+      for (const to of movesFor(from, die)) {
+        expect(to).not.toBe(CENTER);
+        expect(routeTo(from, to, die)).not.toContain(CENTER);
+      }
+    }
+  });
+  it('lets every roll stay near the same wedge without revisiting a square', () => {
+    expect(routeTo(28, 2, 4)).toEqual([29, 0, 1, 2]);
+    for (const { tone, hub, loop, junction } of branches) {
+      expect(movesFor(junction, 4)).toContain(hub);
+      expect(movesFor(junction, 5)).not.toContain(hub);
+      expect(missingAt(hub, { [tone]: true })).toBeUndefined();
+      for (const from of loop) for (let die = 1; die <= 6; die++) {
+        const moves = movesFor(from, die);
+        expect(moves.some(to => loop.includes(to))).toBe(true);
+        expect(moves).not.toContain(from);
+        for (const to of moves) {
+          const path = routeTo(from, to, die);
+          expect(path.length).toBe(die);
+          expect(new Set([from, ...path]).size).toBe(die + 1);
+        }
+      }
+    }
     expect(['help', 'points'].map((b) => BOARD.filter((q) => q.bonus === b).length)).toEqual([3, 3]);
   });
   it('gives help only where it makes sense, never hiding the right answer', () => {
@@ -385,10 +416,22 @@ describe('party', () => {
   });
   it('gives the wedge only if the challenger is right and someone else is not', () => {
     const play = (right: string[]) => partyResult({ right, at, challenger: 'a', others: ['b', 'c'] });
-    expect(play(['a'])).toEqual({ points: { a: 1 }, wedge: ['a'], rollers: [] });
+    expect(play(['a'])).toEqual({ points: { a: 1 }, wedge: ['a'], rollers: ['a'] });
     expect(play(['a', 'b']).wedge).toEqual(['a']);
     expect(play(['a', 'b', 'c']).wedge).toEqual([]);
     expect(play(['b']).wedge).toEqual([]);
+    expect(play(['b']).rollers).toEqual([]);
+    expect(play(['a', 'b', 'c']).rollers).toEqual([]);
+    expect(play(['a', 'b']).rollers).toEqual(['a']);
+  });
+  it('keeps waiting challengers ahead of a new arrival and skips owned wedges', () => {
+    const queue = [{ player: 'b', tone: PARTY_TONES[1] }];
+    const tone = PARTY_TONES[0];
+    const pos = { a: BOARD.findIndex((square) => square.tone === tone) };
+    const turn = { n: 2, queue, rolls: { a: { n: 1, done: true } } };
+    expect(afterRolls(turn, ['a'], pos)).toEqual([...queue, { player: 'a', tone }]);
+    expect(afterRolls(turn, ['a'], pos, { a: { [tone]: true } })).toEqual(queue);
+    expect(afterRolls({ ...turn, rolls: { a: { n: 0 } } }, ['a'], pos)).toEqual(queue);
   });
   it('hums only in teams, for the own team, and the hummer gets the die', () => {
     const hum = PARTY_SIDE.categories(ctx).find((c) => c.hum)!;

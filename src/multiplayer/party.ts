@@ -18,66 +18,80 @@ export const limitOf = (cat: { speed?: boolean; picker?: unknown; hum?: boolean;
 export type Teams = Record<string, number>;
 export type Wedges = Partial<Record<CategoryTone, true>>;
 
-/** Casa em que está o peão de cada jogador (sem entrada = ainda no centro, à espera do primeiro lançamento). */
+/** Casa em que está o peão de cada jogador (sem entrada = no centro, à espera do primeiro lançamento). */
 export type Positions = Record<string, number>;
 
 /** `help`: uma ajuda para a próxima pergunta que a aceite (ver helpFor). `points`: BONUS_POINTS pontos, que só desempatam. */
 export type Bonus = 'help' | 'points';
 export const BONUS_POINTS = 2;
 export interface Square { tone?: CategoryTone; dice?: boolean; bonus?: Bonus }
-/**
- * O anel: uma volta com 6 ondas de 5 casas. `tone`: a entrada para a casa grande do queijinho dessa cor, junto ao centro.
- * `dice`: lança-se outra vez. `bonus`: um bónus fraco, três de cada.
- */
-export const BOARD: Square[] = PARTY_TONES.flatMap((tone, i): Square[] => [{ tone }, {}, { bonus: i % 2 ? 'points' : 'help' }, { dice: true }, {}]);
-
-const INNER = 30.5;
-const OUTER = 44.5;
-const HUB = 17.8;
-const polar = (radius: number, angle: number): [x: number, y: number] => [50 + radius * Math.cos(angle), 50 + radius * Math.sin(angle)];
-/** Centro da casa grande de cada queijinho, à volta do centro do tabuleiro. */
-export const hubOf = (tone: CategoryTone) => polar(HUB, ((PARTY_TONES as readonly CategoryTone[]).indexOf(tone) / PARTY_TONES.length) * 2 * Math.PI - Math.PI / 2);
-/** Ponto do anel, com `u` de 0 a 1 numa volta, num desenho de 100 × 100: mais perto do centro à frente de cada queijinho. */
-function trackPoint(u: number): [x: number, y: number] {
-  const radius = (INNER + OUTER) / 2 - ((OUTER - INNER) / 2) * Math.cos(u * PARTY_TONES.length * 2 * Math.PI);
-  const angle = u * 2 * Math.PI - Math.PI / 2;
-  return polar(radius, angle);
+// Cada circuito partilha três casas com o anel. Os dois braços encontram-se no queijinho.
+const sector = 5;
+export const RING = PARTY_TONES.length * sector;
+export const branches = PARTY_TONES.map((tone, i) => {
+  const junction = i * sector;
+  const first = RING + 4 * i;
+  const hub = RING + 4 * PARTY_TONES.length + i;
+  const arms = [first, first + 1, first + 2, first + 3];
+  const loop = [(junction + RING - 1) % RING, junction, junction + 1, first, first + 1, hub, first + 2, first + 3];
+  return { tone, junction, arms, hub, loop };
+});
+export const BOARD: Square[] = [
+  ...branches.flatMap((_, i): Square[] => [{}, {}, { bonus: i % 2 ? 'points' : 'help' }, { dice: true }, {}]),
+  ...branches.flatMap(({ arms }) => arms.map(() => ({}))),
+  ...branches.map(({ tone }) => ({ tone })),
+];
+function polar(radius: number, index: number, offset = 0): [number, number] {
+  const angle = index * 2 * Math.PI / RING;
+  return [50 + radius * Math.sin(angle) + offset * Math.cos(angle), 50 - radius * Math.cos(angle) + offset * Math.sin(angle)];
 }
-/** Centro de cada casa do anel, à mesma distância umas das outras. */
-export const CELLS: [x: number, y: number][] = (() => {
-  const steps = 6000;
-  const lengths = [0];
-  for (let i = 1; i <= steps; i++) {
-    const [a, b] = [trackPoint((i - 1) / steps), trackPoint(i / steps)];
-    lengths.push(lengths[i - 1] + Math.hypot(a[0] - b[0], a[1] - b[1]));
-  }
-  return BOARD.map((_, i) => trackPoint(lengths.findIndex((l) => l >= (lengths[steps] * i) / BOARD.length - 1e-9) / steps));
-})();
+export const CELLS = [
+  ...Array.from({ length: RING }, (_, i) => polar(44, i)),
+  ...branches.flatMap(({ junction: j }) => [polar(34, j, 9), polar(25, j, 9), polar(25, j, -9), polar(34, j, -9)]),
+  ...branches.map(({ junction }) => polar(15, junction)),
+];
 
 /** A cor do queijinho por que se joga nesta casa, se for uma casa de queijinho e ainda faltar. */
 export const missingAt = (square: number | undefined, w?: Wedges) => {
   const tone = square == null ? undefined : BOARD[square].tone;
   return tone && !w?.[tone] ? tone : undefined;
 };
-/** Passos de uma casa a outra pelo lado mais curto; negativo = para trás. */
-export function stepsBetween(from: number, to: number) {
-  const n = BOARD.length;
-  return ((((to - from + n / 2) % n) + n) % n) - n / 2;
+// Os trajetos servem tanto para validar destinos como para animar cada passo.
+// Nunca se inverte a marcha dentro do mesmo lançamento.
+const neighbors = BOARD.map((_, i) => i < RING ? [(i + 1) % RING, (i + RING - 1) % RING] : []);
+for (const { loop } of branches) {
+  for (let i = 2; i < loop.length; i++) {
+    const a = loop[i], b = loop[(i + 1) % loop.length];
+    neighbors[a].push(b);
+    neighbors[b].push(a);
+  }
 }
-/**
- * As casas a que se pode ir com este dado: as que ficam a essa distância, para um lado e para o outro, e os queijinhos em falta
- * por que se passa pelo caminho (senão um jogo durava horas). Primeiro os queijinhos em falta.
- */
-export function movesFor(from: number | undefined, die: number, w?: Wedges): number[] {
-  const n = BOARD.length;
-  const out = new Set<number>();
-  for (const way of [1, -1]) {
-    for (let k = 1; k <= die; k++) {
-      const at = ((((from ?? 0) + way * k) % n) + n) % n;
-      if (k === die || missingAt(at, w)) out.add(at);
+// A partida tem seis saídas. O centro não é uma casa de chegada.
+export const CENTER = BOARD.length;
+neighbors.push(branches.map(({ hub }) => hub));
+const paths = neighbors.map((_, start) => {
+  const routes = Array.from({ length: 7 }, () => new Map<number, number[]>());
+  function visit(at: number, path: number[]) {
+    if (path.length === 6) return;
+    for (const next of neighbors[at]) {
+      if (next === start || path.includes(next)) continue;
+      const route = [...path, next];
+      routes[route.length].set(next, route);
+      visit(next, route);
     }
   }
-  return [...out].sort((a, b) => Number(!!missingAt(b, w)) - Number(!!missingAt(a, w)));
+  visit(start, []);
+  return routes;
+});
+
+export function routeTo(from: number, to: number, die?: number) {
+  const routes = paths[from];
+  return (die && routes[die].get(to)) || routes.find(r => r.has(to))?.get(to) || [to];
+}
+
+export function movesFor(from: number | undefined, die: number, w?: Wedges): number[] {
+  return [...paths[from ?? CENTER][die].keys()]
+    .sort((a, b) => Number(!!missingAt(b, w)) - Number(!!missingAt(a, w)));
 }
 
 /** O que uma ajuda dá: nas opções, tira metade das erradas; na letra, a primeira letra de cada palavra. Nas outras perguntas não se gasta. */
@@ -88,7 +102,7 @@ export function helpFor(cat: { options?: string[]; picker?: unknown; lyric?: unk
   const wrong = cat.options.map((_, i) => i).filter((i) => i !== correct);
   return { hide: shuffle(wrong, rng).slice(0, Math.floor(cat.options.length / 2)) };
 }
-export const DIE_MS = 900;
+export const DIE_MS = 1200;
 export const STEP_MS = 220;
 /** O peão a andar, no máximo 6 casas, com um instante para se ver onde parou. */
 export const WALK_MS = 6 * STEP_MS + 500;
@@ -97,11 +111,19 @@ export const RANDOM_ARTIST = 'um artista ao acaso';
 
 /**
  * Os lançamentos de um jogador: `n` já feitos; `moves`: as casas por onde tem de escolher; `bonus`: o que ganhou na casa onde parou;
- * `done`: não lança mais (parou numa casa sem dado, ou ficou no queijinho).
+ * `done`: já se moveu e parou numa casa sem dado.
  */
 export interface Roll { n: number; die?: number; moves?: number[]; bonus?: Bonus; done?: boolean }
 /** Alguém num queijinho, à espera de jogar por ele. */
 export interface Challenge { player: string; tone: CategoryTone }
+
+/** Quem já esperava mantém a vez. Só uma nova chegada pode dar outro desafio. */
+export function afterRolls({ queue = [], rolls = {} }: Turn, order: string[] = [], pos: Positions = {}, wedges: Record<string, Wedges> = {}) {
+  return queue.concat(order.flatMap((player) => {
+    const tone = rolls[player]?.done && missingAt(pos[player], wedges[player]);
+    return tone ? [{ player, tone }] : [];
+  }));
+}
 
 /**
  * Entre duas perguntas. Com `rolls`, quem acertou lança o dado, todos ao mesmo tempo. Com `tone`, `player` está no queijinho
@@ -143,7 +165,7 @@ export const canAnswer = ({ hummer, teams }: { hummer?: string; teams?: Teams | 
 /**
  * Pontos, queijinho e quem lança o dado (`rollers`, do mais rápido para o mais lento) numa ronda. `right`: quem acertou; `at`: quando cada um respondeu (hora do servidor).
  * - Normal: 1 ponto por acertar; na rapidez, 3 para o primeiro, 2 para o segundo e 1 para os outros. Lançam o dado todos os que acertaram.
- * - Por um queijinho (`challenger`): só o leva se acertar e algum dos `others` falhar (não responder é falhar). Ninguém lança o dado.
+ * - Por um queijinho (`challenger`): só o leva se acertar e algum dos `others` falhar (não responder é falhar). Só quem o ganha lança o dado.
  * - Em equipa: 2 pontos para todos da que tiver maior parte dos seus a acertar (num empate, as duas). Lançam os dela que acertaram.
  * - A cantarolar: 2 pontos para a equipa se alguém dela adivinhar, e quem lança o dado é quem cantarolou.
  */
@@ -164,5 +186,6 @@ export function partyResult({ right, at, speed, teams, hummer, challenger, other
   const points = Object.fromEntries(order.map((id, i) => [id, speed ? SPEED_POINTS[i] ?? 1 : 1]));
   if (!challenger) return { points, wedge: [], rollers: order };
   const stopped = others.length > 0 && others.every((id) => order.includes(id));
-  return { points, wedge: order.includes(challenger) && !stopped ? [challenger] : [], rollers: [] };
+  const wedge = order.includes(challenger) && !stopped ? [challenger] : [];
+  return { points, wedge, rollers: wedge };
 }

@@ -24,8 +24,10 @@ import { PlayerName } from './PlayerName';
 import { GameOver, Leaderboard } from './Leaderboard';
 import PlayerApp from './PlayerApp';
 import { Countdown, TeamList, TimeBar, WedgePie } from './PartyBits';
-import { BOARD, type Challenge, type Help, RANDOM_ARTIST, type Positions, type Turn, WALK_MS, canAnswer, hasWon, helpFor, limitOf, missingAt, movesFor, partyResult, teamsFor } from './party';
-import { BONUS_TEXT, Die, PartyBoard, turnText } from './PartyBoard';
+import { WedgeAward } from './WedgeAward';
+import { BOARD, type Challenge, type Help, RANDOM_ARTIST, type Positions, type Turn, WALK_MS, afterRolls, canAnswer, hasWon, helpFor, limitOf, movesFor, partyResult, teamsFor } from './party';
+import { BONUS_TEXT, PartyBoard, turnText } from './PartyBoard';
+import { Die, FlyingDie } from './Die';
 import { pick, randInt } from '../lib/util';
 import { PARTY_TONES } from '../categories/sides';
 import { toneVar } from '../theme/colors';
@@ -103,7 +105,15 @@ function TurnScreen({ turn, players, wedges, pos, status }: { turn: Turn; player
   const { player, rolls } = turn;
   return (
     <section className="tv-turn" role="status">
-      <PartyBoard pos={pos} players={players} playing={rolls ? Object.keys(rolls) : turn.tone && player ? [player] : []} wedges={turn.tone && player ? wedges?.[player] : undefined} />
+      <div className="board-stage">
+        <PartyBoard rolls={rolls} pos={pos} players={players} playing={rolls ? Object.keys(rolls) : turn.tone && player ? [player] : []} wedges={turn.tone && player ? wedges?.[player] : undefined} />
+        {rolls && <div className="flying-dice">
+          {players.map(([id, p]) => {
+            const roll = rolls[id];
+            return roll?.moves && roll.die && <FlyingDie key={`${id}:${roll.n}`} value={roll.die} id={id} name={p.name} />;
+          })}
+        </div>}
+      </div>
       <div className="turn-info">
         <p className="tv-gameover-kicker">Ronda {turn.n}{turn.teams ? ' · em equipa' : ''}</p>
         <h1>{turnText(turn, players)}</h1>
@@ -126,7 +136,7 @@ function partyPatch(round: RoundInfo, right: string[], answers: Session['answers
   const at = Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, a.at]));
   const others = players.filter(([id, p]) => id !== round.player && (!p.offline || answers[id]?.round === round.n)).map(([id]) => id);
   const { points, wedge, rollers } = partyResult({ right, at, speed: round.cat?.speed, teams: round.teams, hummer: round.hummer, challenger: round.player, others });
-  return { points, wedge: round.owned ? {} : Object.fromEntries(wedge.map((id) => [id, true as const])), rollers };
+  return { points, wedge: round.owned ? {} : Object.fromEntries(wedge.map((id) => [id, true as const])), rollers: round.owned ? [] : rollers };
 }
 
 /** `phoneName`: sem TV; é este telemóvel que faz de TV e este é o nome de quem joga nele. */
@@ -204,7 +214,12 @@ export default function TvApp({ phoneName }: { phoneName?: string }) {
     if (!party) { void game.actions.next(); return; }
     if (!code || s?.state !== 'playing' || s.turn?.artist || game.phase === 'loading') return;
     if (s.turn) { // o anfitrião não esperou por quem ia jogar
-      if (s.turn.rolls) endRolls(); else nextChallenge(s.turn.n, s.turn.queue);
+      if (s.turn.rolls) {
+        // Acelera a jogada como o temporizador, sem saltar o movimento obrigatório.
+        const waiting = Object.entries(s.turn.rolls).filter(([, roll]) => !roll.done);
+        if (waiting.length) waiting.forEach(([id]) => play(id));
+        else endRolls();
+      } else nextChallenge(s.turn.n, s.turn.queue);
       return;
     }
     game.actions.stop();
@@ -213,21 +228,15 @@ export default function TvApp({ phoneName }: { phoneName?: string }) {
     if (awardPrevious()) { endGame(); return; }
     const n = game.round + 1;
     const rollers = (s.round?.rollers ?? []).filter(isOn);
-    if (s.round?.player || !rollers.length) { nextChallenge(n, s.round?.queue); return; }
-    // Quem ainda está num queijinho que lhe falta tenta-o outra vez, sem lançar o dado.
-    const rolls = Object.fromEntries(rollers.map((id) => [id, { n: 0, done: !!missingAt(s.pos?.[id], s.wedges?.[id]) }]));
-    void openRolls(code, { n, rolls });
+    if (!rollers.length) { nextChallenge(n, s.round?.queue); return; }
+    const rolls = Object.fromEntries(rollers.map((id) => [id, { n: 0 }]));
+    void openRolls(code, { n, rolls, queue: s.round?.queue });
   }
   /** Já todos andaram: quem está num queijinho joga por ele, à vez, pela ordem de quem acertou primeiro. */
   function endRolls() {
     const s = sessionRef.current;
     if (!s?.turn?.rolls) return;
-    const { n, rolls } = s.turn;
-    nextChallenge(n, (s.round?.rollers ?? []).filter((id) => rolls[id]?.done).flatMap((player) => {
-      const at = s.pos?.[player];
-      const tone = at == null ? undefined : BOARD[at].tone;
-      return tone ? [{ player, tone }] : [];
-    }));
+    nextChallenge(s.turn.n, afterRolls(s.turn, s.round?.rollers, s.pos, s.wedges));
   }
   const begin = () => { if (party) startQuestion(1); else next(); };
   const actions = { ...game.actions, reveal, next, begin };
@@ -548,7 +557,9 @@ export default function TvApp({ phoneName }: { phoneName?: string }) {
       {ended && <div className="tv-overlay"><GameOver rows={board} /></div>}
       {!lobby && !ended && results && round && !turn && (
         <div className="tv-overlay"><Results players={playing} answers={answers} round={round.n} cat={round.cat} solution={solution} votes={session?.votes} won={round.won}
-          outcome={round.limit && round.revealed ? partyOutcome(round, players) : undefined} /></div>
+          outcome={round.limit && round.revealed ? partyOutcome(round, players) : undefined} />
+          <WedgeAward key={round.n} round={round} players={players} />
+        </div>
       )}
     </div>
   );

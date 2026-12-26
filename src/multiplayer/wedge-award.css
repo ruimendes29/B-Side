@@ -1,0 +1,85 @@
+.wedge-award {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 5vmin;
+  background: radial-gradient(circle, #100e20ee, #08071199 55%, transparent);
+  animation: wedge-reveal 2.45s var(--delay) both;
+}
+.wedge-award strong {
+  max-width: 90vw;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: clamp(20px, 4.5vmin, 60px);
+  color: white;
+  text-shadow: 0 2px 12px black;
+}
+.wedge-stage {
+  perspective: 5em;
+  font-size: 32vmin;
+  width: 1em;
+  height: 1em;
+  position: relative;
+}
+.wedge-stage::before {
+  content: '';
+  position: absolute;
+  inset: -65%;
+  background: radial-gradient(closest-side, var(--prize), transparent);
+  opacity: .56;
+}
+.wedge-piece {
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform: rotateX(20deg) rotateY(-16deg) rotateZ(14deg);
+}
+.wedge-piece i, .wedge-piece span {
+  position: absolute;
+  background: var(--prize);
+}
+.wedge-piece i {
+  height: .2em;
+  transform-origin: 0 0;
+  background-image: linear-gradient(transparent, #0003 70%, #fff3 96%, #0005), linear-gradient(var(--prize), var(--prize));
+  background-blend-mode: normal, multiply;
+}
+.wedge-piece span {
+  inset: 0;
+  transform: translateZ(.1em);
+  background-image: linear-gradient(120deg, #fff8, transparent 46%, #fff5 55%, transparent 65%);
+  background-size: 250% 100%;
+}
+.wedge-piece span:first-of-type { transform: rotateY(180deg) translateZ(.1em); }
+/* Um pequeno vinil embutido na face da peça. */
+.wedge-piece span::after {
+  content: '';
+  position: absolute;
+  inset: 43% 27% 11%;
+  border-radius: 50%;
+  background: radial-gradient(circle, white 3%, var(--prize) 4% 24%, transparent 25%),
+    repeating-radial-gradient(circle, #0003 0 1px, transparent 1px 3px),
+    conic-gradient(#101019, #525260, #101019 22% 50%, #525260, #101019 72%);
+  box-shadow: 0 .012em .01em #fff7, 0 -.012em .01em #0005;
+}
+@keyframes wedge-reveal {
+  0%, 100% { opacity: 0; visibility: hidden; }
+  10%, 83% { opacity: 1; visibility: visible; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wedge-piece { animation: wedge-spin 1.65s cubic-bezier(.16,.68,.26,1) var(--delay) both; }
+  .wedge-piece span { animation: wedge-shine 1.8s var(--delay) both; }
+}
+@keyframes wedge-spin {
+  from { transform: translateY(.6em) rotateX(-64deg) rotateY(-376deg) rotateZ(-36deg) scale(.24); }
+  60% { transform: translateY(-.1em) rotateX(30deg) rotateY(12deg) rotateZ(20deg) scale(1.06); }
+  to { transform: rotateX(20deg) rotateY(-16deg) rotateZ(14deg); }
+}
+@keyframes wedge-shine {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}

@@ -1,34 +1,10 @@
-// Modo Party: o tabuleiro (um anel ondulado e as casas dos queijinhos à volta do centro), os peões e o dado.
 // Quem lança o dado e mexe os peões é a TV (ou o telemóvel do anfitrião); aqui só se anima até à posição nova.
 import { useEffect, useRef, useState } from 'react';
-import { randInt, reducedMotion, sleep } from '../lib/util';
+import { reducedMotion, sleep } from '../lib/util';
 import { type CategoryTone, toneVar } from '../theme/colors';
-import { PARTY_TONES } from '../categories/sides';
 import type { Player } from './players';
-import { BOARD, BONUS_POINTS, type Bonus, CELLS, DIE_MS, type Positions, STEP_MS, type Turn, type Wedges, hubOf, stepsBetween } from './party';
+import { BOARD, BONUS_POINTS, type Bonus, CELLS, CENTER, RING, branches, type Positions, STEP_MS, type Turn, type Wedges, routeTo } from './party';
 import { avatarColor } from './PlayerName';
-
-const PIPS: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
-
-/** O dado: sem `value` está à espera; com ele, roda e para nessa face. */
-export function Die({ value }: { value?: number }) {
-  const [face, setFace] = useState(value ?? 5);
-  const [rolling, setRolling] = useState(false);
-  useEffect(() => {
-    if (!value) return;
-    if (reducedMotion()) { setFace(value); return; }
-    setRolling(true);
-    const spin = window.setInterval(() => setFace(randInt(1, 6)), 90);
-    const stop = () => { clearInterval(spin); setFace(value); setRolling(false); };
-    const timer = window.setTimeout(stop, DIE_MS);
-    return () => { clearTimeout(timer); stop(); };
-  }, [value]);
-  return (
-    <svg className={`die${rolling ? ' rolling' : ''}${value ? '' : ' idle'}`} viewBox="0 0 100 100" role="img" aria-label={value ? `Saiu ${value}` : 'Dado por lançar'}>
-      {PIPS[face].map((i) => <circle key={i} cx={24 + 26 * (i % 3)} cy={24 + 26 * Math.floor(i / 3)} r={12} />)}
-    </svg>
-  );
-}
 
 const list = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' e $1');
 
@@ -63,63 +39,73 @@ const TONE_NAMES: Partial<Record<CategoryTone, string>> = { pink: 'rosa', yellow
 export function squareName(i: number, wedges?: Wedges) {
   const { tone, dice, bonus } = BOARD[i];
   if (tone) return `Queijinho ${TONE_NAMES[tone]}${wedges?.[tone] ? ' (já tens)' : ''}`;
+  const branch = branches.find(b => b.arms.includes(i));
+  if (branch) return `Alcova · ${TONE_NAMES[branch.tone]}`;
   return dice ? 'Lançar outra vez' : bonus === 'help' ? 'Ajuda' : bonus ? BONUS_TEXT.points : 'Casa normal';
 }
-const NOTE = 'M12 3v10.6A4 4 0 1 0 14 17V7h4V3z';
 
 /** Hexágono com `r` do centro aos cantos. */
 const hexagon = (r: number) => Array.from({ length: 6 }, (_, i) => `${(r * Math.cos((i * Math.PI) / 3)).toFixed(2)},${(r * Math.sin((i * Math.PI) / 3)).toFixed(2)}`).join(' ');
-const SMALL = hexagon(5.1);
-const LARGE = hexagon(8.6);
+const SMALL = hexagon(3.95);
+const LARGE = hexagon(6.7);
 const icon = (d: string, size: number) => <path d={d} transform={`scale(${size / 24}) translate(-12 -12)`} />;
 
 /** O tabuleiro parado: não muda durante o jogo, só as casas já ganhas. */
-function Squares({ wedges, logo }: { wedges?: Wedges; logo: boolean }) {
+function Squares({ wedges, starting }: { wedges?: Wedges; starting: boolean }) {
   return (
     <>
-      {BOARD.map(({ tone, dice, bonus }, i) => {
+      <circle cx="50" cy="50" r="48.8" fill="#121414" stroke="#424647" strokeWidth=".35" />
+      {[22, 23, 37, 38].map(r =>
+        <circle key={r} cx="50" cy="50" r={r} fill="none" stroke="#ffffff12" strokeWidth=".3" />)}
+      <circle cx="50" cy="50" r="44" stroke="#727879" strokeWidth="2" fill="none" />
+      {branches.map(({ tone, loop }) => (
+        <polyline key={tone} points={[...loop.slice(2), loop[0]].map(i => CELLS[i].join(',')).join(' ')}
+          stroke="#727879" strokeWidth="1.45" fill="none" />
+      ))}
+      {BOARD.slice(0, -branches.length).map(({ dice, bonus }, i) => {
         const [x, y] = CELLS[i];
-        const [[ax, ay], [bx, by]] = [CELLS[(i + BOARD.length - 1) % BOARD.length], CELLS[(i + 1) % BOARD.length]];
-        const angle = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
+        const branch = branches.find(b => b.loop.includes(i));
+        const angle = (branch?.junction ?? i) * 360 / RING;
         return (
-          <g key={i} className={`square${tone ? ' entry' : ''}${bonus ? ' bonus' : ''}`} style={tone && { '--cat': toneVar(tone) } as React.CSSProperties} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`}>
+          <g key={i} className={bonus ? "square bonus" : "square"} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`}>
             <polygon points={SMALL} transform={`rotate(${(angle + 30).toFixed(1)})`} />
             {dice ? [-2, 0, 2].map((d) => <circle key={d} cx={d} cy={-d} r={0.95} />)
-              : bonus === 'points' ? <text className="square-text">+{BONUS_POINTS}</text> : bonus ? icon(HELP, 5.4) : icon(tone ? TONE_ICONS[tone]! : NOTE, 5)}
+              : bonus === 'points' ? <text className="square-text">+{BONUS_POINTS}</text> : bonus ? icon(HELP, 5.4) : null}
           </g>
         );
       })}
-      {PARTY_TONES.map((tone) => {
-        const [x, y] = hubOf(tone);
+      {starting && branches.map(({ hub }) =>
+        <line key={hub} x1={50} y1={50} x2={CELLS[hub][0]} y2={CELLS[hub][1]} stroke="#727879" strokeWidth="1.2" />)}
+      {starting && <circle cx="50" cy="50" r="7.9" fill="#222528" stroke="#848889" strokeWidth=".4" />}
+      {branches.map(({ tone, hub }) => {
+        const [x, y] = CELLS[hub];
         return (
           <g key={tone} className={`square hub${wedges?.[tone] ? ' owned' : ''}`} style={{ '--cat': toneVar(tone) } as React.CSSProperties} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`}>
             <polygon points={LARGE} transform={`rotate(${((Math.atan2(y - 50, x - 50) * 180) / Math.PI).toFixed(1)})`} />
-            {icon(TONE_ICONS[tone]!, 9)}
+            {icon(TONE_ICONS[tone]!, 7)}
           </g>
         );
       })}
-      {logo && <text className="board-logo" x={50} y={50}>B-<tspan>Side</tspan></text>}
+      {!starting && <text className="board-logo" x={50} y={50}>B-<tspan>Side</tspan></text>}
     </>
   );
 }
 
-/** Lugar de cada peão: os que ainda não andaram estão no centro; os que pararam na entrada de um queijinho, na casa grande dele. */
-function placeTokens(ids: string[], shown: Positions, pos: Positions) {
+function placeTokens(ids: string[], shown: Positions) {
   return ids.map((id) => {
     const at = shown[id];
     const same = ids.filter((o) => shown[o] === at);
     const angle = (same.indexOf(id) / same.length) * 2 * Math.PI - Math.PI / 2;
-    const tone = at == null || at !== pos[id] ? undefined : BOARD[at].tone;
-    const [x, y] = at == null ? [50, 50] : tone ? hubOf(tone) : CELLS[at];
-    const spread = at == null ? 6.4 : same.length > 1 ? 2.8 : 0;
+    const [x, y] = at == null ? [50, 50] : CELLS[at];
+    const spread = same.length === 1 ? 0 : at == null ? 4.5 : 2.8;
     return { id, x: x + spread * Math.cos(angle), y: y + spread * Math.sin(angle) };
   });
 }
 
 /** `playing`: quem está a jogar, em destaque. `wedges`: os queijinhos já ganhos, com as casas apagadas. */
 /** `moves`: as casas que este jogador pode escolher, numeradas como os botões por baixo. */
-export function PartyBoard({ pos = {}, players, playing, wedges, moves = [], onMove }: {
-  pos?: Positions; players: [string, Player][]; playing: string[]; wedges?: Wedges; moves?: number[]; onMove?: (square: number) => void;
+export function PartyBoard({ pos = {}, rolls, players, playing, wedges, moves = [], onMove }: {
+  pos?: Positions; rolls?: Turn["rolls"]; players: [string, Player][]; playing: string[]; wedges?: Wedges; moves?: number[]; onMove?: (square: number) => void;
 }) {
   const [shown, setShown] = useState(pos);
   const now = useRef(pos);
@@ -136,10 +122,13 @@ export function PartyBoard({ pos = {}, players, playing, wedges, moves = [], onM
       walking.current.add(id);
       void (async () => {
         while (alive.current && target.current[id] != null && now.current[id] !== target.current[id]) {
-          const from = now.current[id] ?? 0;
-          const way = Math.sign(stepsBetween(from, target.current[id])); // 0: saiu do centro para a primeira casa
-          put({ ...now.current, [id]: (from + way + BOARD.length) % BOARD.length });
-          await sleep(STEP_MS);
+          const from = now.current[id] ?? CENTER;
+          const to = target.current[id];
+          for (const next of routeTo(from, to, rolls?.[id]?.die)) {
+            if (!alive.current || target.current[id] !== to) break;
+            put({ ...now.current, [id]: next });
+            await sleep(STEP_MS);
+          }
         }
         walking.current.delete(id);
       })();
@@ -151,9 +140,9 @@ export function PartyBoard({ pos = {}, players, playing, wedges, moves = [], onM
   const on = (id: string) => playing.includes(id);
   return (
     <svg className="party-board" viewBox="0 0 100 100" role="img" aria-label="Tabuleiro">
-      <Squares wedges={wedges} logo={ids.every((id) => shown[id] != null)} />
+      <Squares wedges={wedges} starting={ids.some(id => shown[id] == null)} />
       {/* Os de quem joga ficam por cima. */}
-      {placeTokens(ids, shown, pos).sort((a, b) => Number(on(a.id)) - Number(on(b.id))).map(({ id, x, y }) => (
+      {placeTokens(ids, shown).sort((a, b) => Number(on(a.id)) - Number(on(b.id))).map(({ id, x, y }) => (
         <g key={id} className={`token${on(id) ? ' playing' : ''}`} style={{ transform: `translate(${x}px, ${y}px)` }}>
           <title>{names[id]}</title>
           <circle r={on(id) ? 3.6 : 2.9} fill={avatarColor(id)} />
@@ -163,7 +152,7 @@ export function PartyBoard({ pos = {}, players, playing, wedges, moves = [], onM
       {/* Os botões por baixo fazem o mesmo, para quem não acerta numa casa pequena ou usa leitor de ecrã. */}
       {moves.map((i, k) => {
         const tone = BOARD[i].tone;
-        const [x, y] = tone ? hubOf(tone) : CELLS[i];
+        const [x, y] = CELLS[i];
         return (
           <g key={i} className="target" transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`} onClick={() => onMove?.(i)}>
             <circle r={tone ? 7 : 5} />

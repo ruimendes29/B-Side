@@ -15,8 +15,10 @@ import { Whiteboard } from './Whiteboard';
 import { VotePanel } from './VotePanel';
 import { PlayersPanel } from './PlayersPanel';
 import { Countdown, TeamList, TimeBar, WedgePie } from './PartyBits';
+import { WedgeAward } from './WedgeAward';
 import { DIE_MS, TEAM_NAMES, WALK_MS, canAnswer, standing } from './party';
-import { BONUS_TEXT, Die, PartyBoard, squareName, turnText } from './PartyBoard';
+import { BONUS_TEXT, PartyBoard, squareName, turnText } from './PartyBoard';
+import { FlickDie, FlyingDie } from './Die';
 import { Results, partyOutcome } from './Results';
 import { sortPlayers } from './players';
 import { contextFor, sideFor } from '../categories/sides';
@@ -309,9 +311,21 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
       body = (
         <div className="player-round">
           <div className="player-round-head"><span>Ronda {view.turn.n} · {myScore} {myScore === 1 ? 'ponto' : 'pontos'}</span><WedgePie wedges={view.wedges?.[me]} /></div>
-          {/* Com TV o tabuleiro está lá; aqui só aparece para escolher a casa. */}
-          {(noTv || myMoves.length > 0) && <PartyBoard pos={view.pos} players={players} playing={rolls ? Object.keys(rolls) : challenger ? [challenger] : []} wedges={view.wedges?.[challenger ?? me]} moves={myMoves} onMove={choose} />}
-          {myRoll && <div className="turn-die"><Die key={myRoll.n} value={myRoll.die} /></div>}
+          {(noTv || myRoll) && (
+            <div className="board-stage">
+              <PartyBoard rolls={rolls} pos={view.pos} players={players} playing={rolls ? Object.keys(rolls) : challenger ? [challenger] : []} wedges={view.wedges?.[challenger ?? me]} moves={myMoves} onMove={choose} />
+              {myRoll && !myRoll.done && !myMoves.length && (
+                <AfterRoll key={myRoll.n} ms={myRoll.n ? WALK_MS : 0}>
+                  <FlickDie launch={() => rollDie(code).catch(err => { setError(message(err)); throw err; })} />
+                </AfterRoll>
+              )}
+              {myMoves.length > 0 && myRoll?.die && (
+                <div className="flying-dice" key={myRoll.n} style={{ '--flight': `${DIE_MS}ms` } as React.CSSProperties}>
+                  <FlyingDie value={myRoll.die} id={me} />
+                </div>
+              )}
+            </div>
+          )}
           {teams && <TeamList teams={teams} players={players} />}
           {artist && hum ? (
             <>
@@ -325,7 +339,7 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
             </>
           ) : myMoves.length ? (
             <AfterRoll key={`casa${myRoll!.n}`} ms={DIE_MS}>
-              <h1>Para onde queres andar?</h1>
+              <h1>Saiu {myRoll?.die}! Para onde queres andar?</h1>
               <div className="move-list">
                 {myMoves.map((i, k) => <button key={i} type="button" className="btn btn-outline" onClick={() => choose(i)}><b>{k + 1}</b>{squareName(i, view.wedges?.[me])}</button>)}
               </div>
@@ -333,8 +347,7 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
           ) : myRoll && !myRoll.done ? (
             <AfterRoll key={myRoll.n} ms={myRoll.n ? WALK_MS : 0}>
               <h1>{myRoll.n ? 'Casa do dado: outra vez!' : 'Acertaste!'}</h1>
-              <button type="button" className="btn btn-green host-start" onClick={() => { navigator.vibrate?.(20); rollDie(code).catch((err) => setError(message(err))); }}>Lançar o dado</button>
-              <p className="hint">Depois escolhes para que lado andas. Num queijinho, jogas por ele com um artista à tua escolha.</p>
+              <p className="hint">Desliza o dedo rapidamente sobre o dado e solta. Depois escolhe a casa.</p>
             </AfterRoll>
           ) : challenger === me && !artist ? (
             <>
@@ -410,6 +423,7 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
           )}
           {round.revealed ? (
             <div className="player-reveal">
+              <WedgeAward key={round.n} round={round} players={players} me={me} />
               {((cat?.options && !cat.lyric) || (cat?.lyric && round.limit)) && !watching && (
                 <p className={`verdict${won || points ? ' won' : ''}`}>{verdict}</p>
               )}

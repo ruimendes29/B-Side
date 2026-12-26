@@ -966,9 +966,9 @@ html:has(.phone-tv) { overscroll-behavior-y: none; } /* puxar para recarregar ac
 .turn-info .roll-list .die { width: 11vh; height: 11vh; }
 .roll-list .die.idle { opacity: .3; }
 .roll-list small { color: var(--cat-yellow); font-weight: 700; }
-/* Tabuleiro (PartyBoard): um anel ondulado de casas pequenas e, à volta do centro, as casas grandes dos queijinhos. */
+/* Tabuleiro (PartyBoard): anel com seis alcovas. */
 .party-board { display: block; width: 100%; aspect-ratio: 1; border-radius: var(--radius); background: radial-gradient(circle, #2f3a33 0, var(--elev) 45%, #0c0c0c 100%); }
-.square polygon { fill: #37403b; stroke: #8d9a92; stroke-width: .5; stroke-linejoin: round; }
+.square polygon { fill: #303334; stroke: #848889; stroke-width: .5; stroke-linejoin: round; }
 .square path, .square circle { fill: #c9d2cc; }
 .square.bonus polygon { fill: #4a4326; stroke: var(--cat-yellow); }
 .square.bonus path, .square-text { fill: var(--cat-yellow); }
@@ -981,13 +981,11 @@ html:has(.phone-tv) { overscroll-behavior-y: none; } /* puxar para recarregar ac
 .move-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .move-list .btn { justify-content: flex-start; padding: 10px 12px; text-align: left; font-size: 14px; }
 .move-list b { margin-right: 10px; }
-.square.entry polygon { stroke: var(--cat); stroke-width: 1; }
-.square.entry path { fill: var(--cat); }
 .square.hub polygon { fill: var(--cat); stroke: #fff; stroke-width: .7; }
 .square.hub path { fill: #000; }
 .square.owned { opacity: .3; }
-.board-logo { font-size: 6.4px; font-weight: 900; text-anchor: middle; dominant-baseline: central; fill: #fff; }
-.board-logo tspan { fill: var(--green); }
+.board-logo { font-size: 5px; font-weight: 900; text-anchor: middle; dominant-baseline: central; fill: #fff; }
+.board-logo tspan { fill: #adb1b1; }
 .turn-die { display: flex; align-items: center; gap: 16px; }
 .player-round .turn-die { justify-content: center; }
 .player-round .turn-die .wedges { width: 56px; height: 56px; }
@@ -997,8 +995,6 @@ html:has(.phone-tv) { overscroll-behavior-y: none; } /* puxar para recarregar ac
 .token.playing circle { stroke: #fff; stroke-width: .9; }
 .die { flex: none; width: 88px; height: 88px; align-self: center; border-radius: var(--radius); background: #fff; }
 .die circle { fill: #111; }
-.die.rolling { animation: die-roll .3s linear infinite; }
-@keyframes die-roll { 25% { transform: rotate(14deg); } 75% { transform: rotate(-14deg); } }
 .tv-countdown { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; }
 .tv-countdown p { margin: 0; font-size: min(6vh, 48px); font-weight: 800; }
 .tv-outcome { font-weight: 800; color: var(--green); }

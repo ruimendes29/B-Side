@@ -63,7 +63,7 @@ Abre `/host` ("Só telemóveis" no topo do site) no telemóvel do anfitrião, es
 
 ### Modo Party
 
-O anfitrião escolhe **Party** em "Músicas", nas definições do jogo no telemóvel. **Todos** respondem a todas as perguntas, com a categoria e o artista sorteados, depois de um "3, 2, 1" e com tempo limitado. Todos os que acertam lançam o dado, ao mesmo tempo, e andam com o peão no tabuleiro: um anel ondulado, com uma casa grande de queijinho por cor à volta do centro. Ganha quem juntar os 6 queijinhos primeiro.
+O anfitrião escolhe **Party** em "Músicas", nas definições do jogo no telemóvel. **Todos** respondem a todas as perguntas, com a categoria e o artista sorteados, depois de um "3, 2, 1" e com tempo limitado. Todos os que acertam lançam o dado, ao mesmo tempo, e andam com o peão no tabuleiro: um anel de 30 casas com seis alcovas, cada uma com duas entradas e um queijinho. O centro serve apenas de partida. Depois de sair, ninguém pode voltar ao centro ou atravessá-lo. O primeiro passo é para um dos seis queijinhos à escolha. Ganha quem juntar os 6 queijinhos primeiro.
 
 | Queijinho | Pergunta |
 |---|---|
@@ -75,14 +75,14 @@ O anfitrião escolhe **Party** em "Músicas", nas definições do jogo no telem�
 | Roxo | Completar a letra: escreve-se o fim de um verso que não se ouve no excerto |
 | Vermelho | O maior êxito: qual destas quatro é a mais ouvida no Spotify? · **rapidez** |
 
-- **Lançar o dado:** todos os que acertam (no ano, os mais próximos). Depois cada um escolhe a casa: a essa distância para um lado ou para o outro, ou um queijinho que lhe falte e por que passe no caminho. Quem não lançar ou não escolher em 15 segundos, joga sozinho.
-- **Casa de queijinho:** quem lá parar escolhe o artista e a pergunta é da cor da casa. Todos respondem, mas ele só ganha o queijinho se acertar e pelo menos um dos outros falhar (não responder é falhar). Se parar num que já tem, joga na mesma, só por pontos.
+- **Lançar o dado:** quem acerta lança o dado com um gesto rápido no telemóvel. Anda o número exato de casas, em qualquer sentido, sem repetir casas no mesmo lançamento. Podes circular pelas oito casas de uma alcova para ficares perto do mesmo queijinho. Após 15 segundos de inatividade, o jogo decide por ti.
+- **Casa de queijinho:** quem lá parar escolhe o artista e a pergunta é da cor da casa. Todos respondem, mas ele só ganha o queijinho se acertar e pelo menos um dos outros falhar (não responder é falhar). Um queijinho já conquistado funciona como uma casa normal.
 - **Vários em queijinhos:** jogam à vez, pela ordem de quem acertou primeiro.
 - **Artistas:** um artista já escolhido num queijinho não se repete no mesmo jogo, seja por quem for.
 - **Letra:** conta logo quem escrever as palavras certas, sem ligar a acentos nem pontuação. As outras respostas decidem-nas os votos, antes de o anfitrião continuar.
 - **Casas especiais:** dado (lança-se outra vez, 6 casas), ajuda (3) e +2 pontos (3). A ajuda fica guardada até à próxima pergunta em que sirva: nas opções tira metade das erradas e na letra dá a primeira letra de cada palavra. Só se guarda uma.
 - **Definições:** as décadas, as línguas e a fama escolhem as músicas das rondas normais. Nos queijinhos conta só a fama, dentro do artista escolhido.
-- **Tentar outra vez:** se falhar, fica na casa. Quando voltar a acertar, tenta outra vez em vez de lançar o dado.
+- **Sair do queijinho:** quem conquista um queijinho lança o dado e tem de sair da casa, salvo se já tiver os seis. Se não o conquistar, fica na casa até voltar a ter direito a lançar o dado. Para tentar de novo tem de sair e voltar a entrar.
 - **Pontos:** 1 por acertar; na rapidez, 3 para o primeiro, 2 para o segundo e 1 para os outros. Conta a hora do servidor. Só desempatam.
 - **Equipas:** com 4 ou mais jogadores ligados, de 4 em 4 rondas joga-se Lado A contra Lado B. O lado com maior parte a acertar ganha 2 pontos para cada um (num empate, os dois), e lançam o dado os que acertaram desse lado.
 - **Boca fechada:** só nas rondas de equipa. Um jogador cantarola a música sem abrir a boca e só a equipa dele responde. Se alguém adivinhar, a equipa ganha 2 pontos e quem cantarolou lança o dado. Se não conhecer a música, pode trocá-la até 3 vezes. Têm 45 segundos.
