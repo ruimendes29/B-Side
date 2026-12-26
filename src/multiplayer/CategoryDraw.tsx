@@ -22,7 +22,7 @@ export function CategoryDraw({ draw }: { draw: Draw }) {
       {spin && (
         <div className="wheel" aria-hidden="true">
           <div className="wheel-disc" style={{ '--stop': `${wheelStop(i, cats.length)}deg`, background: `conic-gradient(from ${-slice / 2}deg, ${stops.join(', ')})` } as React.CSSProperties}>
-            {cats.map((c, k) => <span key={k} style={{ transform: `rotate(${k * slice - 90}deg)` }}><svg viewBox="0 0 24 24"><path d={categoryIcon(c.key) ?? NOTE} /></svg></span>)}
+            {cats.map((c, k) => <span key={k} style={{ transform: `rotate(${k * slice - 90}deg)` }}><svg viewBox="0 0 24 24"><path fillRule="evenodd" d={categoryIcon(c.key) ?? NOTE} /></svg></span>)}
           </div>
         </div>
       )}

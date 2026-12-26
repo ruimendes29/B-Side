@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { reducedMotion, sleep } from '../lib/util';
 import { type CategoryTone, toneVar } from '../theme/colors';
 import { PARTY_TONES } from '../categories/sides';
-import { NOTE, TONE_ICONS } from '../categories/categoryIcons';
+import { HELP, REROLL, TONE_ICONS } from '../categories/categoryIcons';
 import type { Player } from './players';
 import { BOARD, BONUS_POINTS, type Bonus, CELLS, CENTER, RING, branches, type Positions, STEP_MS, type Turn, type Wedges, routeTo } from './party';
 import { avatarColor } from './PlayerName';
@@ -25,7 +25,6 @@ export function turnText({ player, rolls, tone, artist, failed }: Turn, players:
   return 'A preparar a próxima pergunta…';
 }
 
-const HELP = 'M9 21h6v-1H9zm3-19a7 7 0 0 0-4 12.7V18h8v-3.3A7 7 0 0 0 12 2z';
 export const BONUS_TEXT: Record<Bonus, string> = { help: 'Ajuda!', points: `+${BONUS_POINTS} pontos` };
 const TONE_NAMES: Partial<Record<CategoryTone, string>> = { pink: 'rosa', yellow: 'amarelo', blue: 'azul', orange: 'laranja', purple: 'roxo', red: 'vermelho' };
 /** Uma casa por palavras, para os botões. */
@@ -41,7 +40,7 @@ export function squareName(i: number, wedges?: Wedges) {
 const hexagon = (r: number) => Array.from({ length: 6 }, (_, i) => `${(r * Math.cos((i * Math.PI) / 3)).toFixed(2)},${(r * Math.sin((i * Math.PI) / 3)).toFixed(2)}`).join(' ');
 const SMALL = hexagon(3.95);
 const LARGE = hexagon(6.7);
-const icon = (d: string, size: number) => <path d={d} transform={`scale(${size / 24}) translate(-12 -12)`} />;
+const icon = (d: string, size: number) => <path fillRule="evenodd" d={d} transform={`scale(${size / 24}) translate(-12 -12)`} />;
 
 /** O tabuleiro parado: não muda durante o jogo, só as casas já ganhas. */
 function Squares({ wedges, starting }: { wedges?: Wedges; starting: boolean }) {
@@ -62,8 +61,8 @@ function Squares({ wedges, starting }: { wedges?: Wedges; starting: boolean }) {
         return (
           <g key={i} className={bonus ? "square bonus" : "square"} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`}>
             <polygon points={SMALL} transform={`rotate(${(angle + 30).toFixed(1)})`} />
-            {dice ? [-2, 0, 2].map((d) => <circle key={d} cx={d} cy={-d} r={0.95} />)
-              : bonus === 'points' ? <text className="square-text">+{BONUS_POINTS}</text> : bonus ? icon(HELP, 5.4) : null}
+            {dice ? icon(REROLL, 5.8)
+              : bonus === 'points' ? <text className="square-text">+{BONUS_POINTS}</text> : bonus ? icon(HELP, 6) : null}
           </g>
         );
       })}
@@ -75,7 +74,7 @@ function Squares({ wedges, starting }: { wedges?: Wedges; starting: boolean }) {
         return (
           <g key={tone} className={`square hub${wedges?.[tone] ? ' owned' : ''}`} style={{ '--cat': toneVar(tone) } as React.CSSProperties} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`}>
             <polygon points={LARGE} transform={`rotate(${((Math.atan2(y - 50, x - 50) * 180) / Math.PI).toFixed(1)})`} />
-            {icon(TONE_ICONS[tone]!, 7)}
+            {icon(TONE_ICONS[tone]!, 8)}
           </g>
         );
       })}

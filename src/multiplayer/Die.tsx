@@ -19,6 +19,10 @@ export function Die({ value }: { value?: number }) {
             {dots.map(d => <i key={d} style={{ gridArea: `${1 + Math.floor(d / 3)} / ${1 + d % 3}` }} />)}
           </span>
         ))}
+        {/* Planos interiores opacos fecham os cantos arredondados durante a rotação. */}
+        {faces.map(([a, b], i) => (
+          <span key={`core-${i}`} className="cube-core" style={{ transform: `rotateX(${a}deg) rotateY(${b}deg) translateZ(.48em)` }} />
+        ))}
       </span>
     </span>
   );
