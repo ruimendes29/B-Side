@@ -79,7 +79,7 @@ class WhisperService {
 /** Transcrição no servidor (api/hear.ts). A reserva envia o som em inteiros de 16 bits (menos de 1 MB). Há excertos com mais de 30 s, mas o jogo só toca os primeiros 30. */
 async function askServer(url: string, language?: string) {
   const params = new URLSearchParams(language ? { language } : {});
-  // Primeiro o caminho rápido, só com o link; se não der (sem créditos ou falha), envia-se o som.
+  // Primeiro o caminho rápido, só com o link; se não der (sem chave, limite ou falha), envia-se o som.
   const fast = await fetch(`/api/hear?${new URLSearchParams([...params, ['url', url]])}`, { method: 'POST', signal: AbortSignal.timeout(FAST_WAIT_MS) }).catch(() => null);
   if (fast?.ok) return ((await fast.json()) as { text: string }).text;
   const audio = await decode(url);
