@@ -7,7 +7,7 @@ import type { CategoryTone } from '../theme/colors';
 import {
   AgeCategory, AlbumChoiceCategory, AlbumNameCategory, ArtistChoiceCategory, Category, type CategoryContext, BiggestHitCategory, ChorusCategory,
   ClosestYearCategory, EarArtistCategory, EarChoiceCategory, EarTitleCategory, ExactYearCategory, FamousAlbumCategory, HitDuelCategory, HitPodiumCategory, HumCategory, PopularityCategory, SingerCategory, TimeCapsuleCategory,
-  TitleCategory, TitleChoiceCategory, VerseCategory,
+  TitleCategory, TitleChoiceCategory,
 } from './Category';
 
 const PINK = 'pink';
@@ -45,7 +45,7 @@ export class CategorySide {
    * Com a música, só entre as que ela permite. Devolve null se nenhuma servir.
    * `recent`: chaves das últimas categorias (a mais recente primeiro). Para o jogo variar, a última não se repete
    * (se houver outra) e cada uma pesa mais quanto mais rondas passaram desde que saiu (até MAX_WAIT).
-   * `wanted`: cores a preferir, se a música der para alguma (Party: as que faltam ao jogador da vez).
+   * `wanted`: cores a preferir, se a música der para alguma (Party: a do queijinho por que se joga).
    */
   draw(ctx: CategoryContext, track: Track | null = null, rng: () => number = Math.random, recent: string[] = [], wanted: readonly CategoryTone[] = []): Category | null {
     const able = this.categories(ctx).filter((c) => !track || c.isAvailable(track, ctx));
@@ -82,7 +82,7 @@ export const ARTIST_SIDES: Record<SideKey, CategorySide> = {
 export const PARTY_TONES = [PINK, YELLOW, BLUE, ORANGE, PURPLE, RED] as const;
 export const PARTY_SIDE = new CategorySide('P', 'Party', [
   new FamousAlbumCategory(PINK), closest, new EarChoiceCategory('reverse', BLUE),
-  new EarChoiceCategory('flash', ORANGE, true), new HumCategory(ORANGE), new VerseCategory(PURPLE), new BiggestHitCategory(RED),
+  new EarChoiceCategory('flash', ORANGE, true), new HumCategory(ORANGE), chorus, new BiggestHitCategory(RED),
 ]);
 
 /** Lado das categorias para este modo. */

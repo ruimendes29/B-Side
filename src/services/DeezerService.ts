@@ -16,7 +16,7 @@ export interface DzTrack {
   preview: string;
   rank?: number;
   link?: string;
-  artist?: { name: string };
+  artist?: { id?: number; name: string };
   album?: { id: number; title: string; cover_xl?: string; cover_big?: string };
 }
 interface DzPlaylist { id: number; title: string; nb_tracks: number }
@@ -134,6 +134,7 @@ export class DeezerService {
       artists: [t.artist?.name ?? ''],
       album: t.album?.title,
       albumId: t.album?.id,
+      artistId: t.artist?.id,
       year: null,
       yearPromise: Promise.resolve(null),
       image: t.album?.cover_xl || t.album?.cover_big,

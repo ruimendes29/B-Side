@@ -16,7 +16,7 @@ export interface CategoryContext {
   decades: number[];
   /** Músicas já tocadas (as mais recentes primeiro): dão opções erradas, e não voltam nos duelos. */
   past?: PastSong[];
-  /** Party: há quem cantarole e quem adivinhe (pelo menos dois jogadores e sem equipas). */
+  /** Party: é uma ronda de equipa, por isso há para quem cantarolar. */
   canHum?: boolean;
   /** A pergunta é para já (a ronda não chegou a preparar-se): nada de pedidos que possam esperar. */
   hurry?: boolean;
@@ -49,7 +49,7 @@ export abstract class Category {
   readonly clip: ClipStyle = {};
   /** Modo Party: quem acertar primeiro ganha mais pontos. */
   readonly speed: boolean = false;
-  /** Modo Party: o jogador da vez cantarola e só os outros respondem. */
+  /** Modo Party: um jogador cantarola e só a equipa dele responde. */
   readonly hum: boolean = false;
 
   /** Cor para CSS (variável --cat-*). */
@@ -358,17 +358,17 @@ export class EarChoiceCategory extends OwnTitleCategory {
 }
 
 // ---------- Modo Party ----------
-// Perguntas sobre o artista que o jogador da vez escolheu, sempre com opções. Precisam de track.party.
+// Perguntas sobre o artista da ronda (sorteado, ou escolhido num queijinho), sempre com opções. Precisam de track.party.
 
-/** O álbum com mais fãs, entre quatro. */
+/** O álbum mais ouvido, entre quatro. */
 export class FamousAlbumCategory extends Category {
   override readonly speed = true;
-  constructor(color: CategoryTone) { super('party_album', 'O álbum mais famoso', 'Qual destes álbuns tem mais fãs na Deezer?', color); }
+  constructor(color: CategoryTone) { super('party_album', 'O álbum mais famoso', 'Qual destes álbuns é o mais ouvido no Spotify, somando todas as músicas?', color); }
   isAvailable(t: Track) { return t.party?.albums.length === 4; }
   question(t: Track, _ctx: CategoryContext, rng: () => number = Math.random) {
-    return { ask: `Qual destes álbuns de ${t.artists[0]} tem mais fãs na Deezer?`, options: shuffle(t.party!.albums.map((a) => a.title), rng) };
+    return { ask: `No Spotify, somando todas as músicas, qual destes álbuns de ${t.artists[0]} é o mais ouvido?`, options: shuffle(t.party!.albums.map((a) => a.title), rng) };
   }
-  answer(t: Track) { return `${t.party!.albums[0].title} (fãs: ${compact.format(t.party!.albums[0].fans)})`; }
+  answer(t: Track) { return `${t.party!.albums[0].title} (audições: ${compact.format(t.party!.albums[0].streams)})`; }
   override correctOption(t: Track, options: string[]) { return options.indexOf(t.party!.albums[0].title); }
 }
 
@@ -376,25 +376,16 @@ export class FamousAlbumCategory extends Category {
 export class BiggestHitCategory extends Category {
   override readonly speed = true;
   override readonly clip: ClipStyle = { silent: true };
-  constructor(color: CategoryTone) { super('party_hit', 'O maior êxito', `Qual destas músicas é a mais ouvida? ${HOW}`, color); }
+  constructor(color: CategoryTone) { super('party_hit', 'O maior êxito', 'Qual destas músicas é a mais ouvida no Spotify, desde sempre?', color); }
   isAvailable(t: Track) { return t.party?.lesser.length === 3; }
   question(t: Track, _ctx: CategoryContext, rng: () => number = Math.random) {
-    const { intro } = SOURCES.find((s) => s.key === t.party!.source)!;
-    return { ask: `${intro} qual destas músicas de ${t.artists[0]} é a mais ouvida?`, options: shuffle([t.title, ...t.party!.lesser.map((x) => x.title)], rng) };
+    return { ask: `${STREAMS.intro} qual destas músicas de ${t.artists[0]} é a mais ouvida?`, options: shuffle([t.title, ...t.party!.lesser.map((x) => x.title)], rng) };
   }
-  answer(t: Track) { return t.title + (t.party!.source === 'streams' ? ` (audições: ${compact.format(t.streams!)})` : ''); }
+  answer(t: Track) { return `${t.title} (audições: ${compact.format(t.streams!)})`; }
   override correctOption(t: Track, options: string[]) { return options.indexOf(t.title); }
 }
 
-/** De que música é o verso? Também não toca nada antes de revelar. */
-export class VerseCategory extends OwnTitleCategory {
-  override readonly clip: ClipStyle = { silent: true };
-  constructor(color: CategoryTone) { super('party_verse', 'De onde é este verso?', 'De que música é este verso?', color); }
-  override isAvailable(t: Track, ctx: CategoryContext) { return Boolean(t.party?.line) && super.isAvailable(t, ctx); }
-  override question(t: Track, ctx: CategoryContext, rng?: () => number) { return { ...super.question(t, ctx, rng), ask: `De que música é este verso? «${t.party!.line}»` }; }
-}
-
-/** O jogador da vez cantarola a música de boca fechada e os outros adivinham. A TV só a toca ao revelar. */
+/** Só em equipa: um jogador cantarola a música de boca fechada e a equipa dele adivinha. Só toca ao revelar. */
 export class HumCategory extends OwnTitleCategory {
   override readonly weight = 2; // partilha o queijinho com outra e nem sempre pode sair
   override readonly speed = true;

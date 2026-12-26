@@ -263,6 +263,7 @@ kbd {
 /* A certa é sempre verde: na cor da categoria, o Duelo (vermelho) parecia errado. */
 .glass li.correct { --cat: var(--green); background: color-mix(in srgb, var(--cat) 28%, transparent); box-shadow: inset 0 0 0 1.5px var(--cat); }
 .glass li.wrong { opacity: .5; }
+.glass li.gone { opacity: .25; text-decoration: line-through; }
 .glass li.wrong.picked { opacity: 1; --cat: var(--red); }
 .glass li.correct { animation: choice-pop .45s cubic-bezier(.3, 1.6, .5, 1); }
 .glass li.picked { box-shadow: inset 0 0 0 2px var(--cat); }
@@ -951,9 +952,53 @@ html:has(.phone-tv) { overscroll-behavior-y: none; } /* puxar para recarregar ac
 .teams p { margin: 0; padding: 8px 14px; border-radius: var(--radius); background: var(--elev-2); }
 .teams b { color: var(--green); margin-right: .3em; }
 .tv .teams { font-size: min(2.8vh, 22px); }
-.tv-turn { text-align: center; font-size: min(3.6vh, 30px); }
+.tv-turn { height: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4vw; padding: 3vh 4vw; box-sizing: border-box; font-size: min(3vh, 28px); }
 .tv-turn p { margin: 0; }
-.tv-turn > .wedges { width: 22vh; height: 22vh; }
+.tv-turn h1 { margin: 0; font-size: min(6vh, 54px); font-weight: 900; line-height: 1.1; color: var(--green); text-wrap: balance; }
+.tv-turn .party-board { width: min(92vh, 56vw); }
+.turn-info { display: flex; flex-direction: column; align-items: flex-start; gap: 3vh; min-width: 0; }
+.turn-info .wedges, .turn-info .die { width: 18vh; height: 18vh; }
+.turn-info .turn-die { gap: 4vh; }
+.turn-info .teams { justify-content: flex-start; }
+.roll-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2.4vh; }
+.roll-list li { display: flex; flex-direction: column; align-items: center; gap: 1vh; width: 13vh; font-weight: 700; font-size: min(2.4vh, 22px); text-align: center; }
+.roll-list span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-info .roll-list .die { width: 11vh; height: 11vh; }
+.roll-list .die.idle { opacity: .3; }
+.roll-list small { color: var(--cat-yellow); font-weight: 700; }
+/* Tabuleiro (PartyBoard): um anel ondulado de casas pequenas e, à volta do centro, as casas grandes dos queijinhos. */
+.party-board { display: block; width: 100%; aspect-ratio: 1; border-radius: var(--radius); background: radial-gradient(circle, #2f3a33 0, var(--elev) 45%, #0c0c0c 100%); }
+.square polygon { fill: #37403b; stroke: #8d9a92; stroke-width: .5; stroke-linejoin: round; }
+.square path, .square circle { fill: #c9d2cc; }
+.square.bonus polygon { fill: #4a4326; stroke: var(--cat-yellow); }
+.square.bonus path, .square-text { fill: var(--cat-yellow); }
+.square-text { font-size: 4.2px; font-weight: 900; text-anchor: middle; dominant-baseline: central; }
+.target { cursor: pointer; }
+.target circle { fill: rgba(0, 0, 0, .55); stroke: #fff; stroke-width: 1; animation: target-pulse 1s ease-in-out infinite alternate; }
+.target text { font-size: 6px; font-weight: 900; text-anchor: middle; dominant-baseline: central; fill: #fff; }
+@keyframes target-pulse { to { stroke: var(--green); stroke-width: 1.8; } }
+@media (prefers-reduced-motion: reduce) { .target circle { animation: none; } }
+.move-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.move-list .btn { justify-content: flex-start; padding: 10px 12px; text-align: left; font-size: 14px; }
+.move-list b { margin-right: 10px; }
+.square.entry polygon { stroke: var(--cat); stroke-width: 1; }
+.square.entry path { fill: var(--cat); }
+.square.hub polygon { fill: var(--cat); stroke: #fff; stroke-width: .7; }
+.square.hub path { fill: #000; }
+.square.owned { opacity: .3; }
+.board-logo { font-size: 6.4px; font-weight: 900; text-anchor: middle; dominant-baseline: central; fill: #fff; }
+.board-logo tspan { fill: var(--green); }
+.turn-die { display: flex; align-items: center; gap: 16px; }
+.player-round .turn-die { justify-content: center; }
+.player-round .turn-die .wedges { width: 56px; height: 56px; }
+.token { transition: transform .18s ease-out; }
+.token circle { stroke: #000; stroke-width: .6; }
+.token text { font-size: 3.2px; font-weight: 800; text-anchor: middle; dominant-baseline: central; fill: #000; }
+.token.playing circle { stroke: #fff; stroke-width: .9; }
+.die { flex: none; width: 88px; height: 88px; align-self: center; border-radius: var(--radius); background: #fff; }
+.die circle { fill: #111; }
+.die.rolling { animation: die-roll .3s linear infinite; }
+@keyframes die-roll { 25% { transform: rotate(14deg); } 75% { transform: rotate(-14deg); } }
 .tv-countdown { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; }
 .tv-countdown p { margin: 0; font-size: min(6vh, 48px); font-weight: 800; }
 .tv-outcome { font-weight: 800; color: var(--green); }

@@ -18,6 +18,8 @@ interface Props {
   /** Telemóvel: a opção escolhida e o que fazer ao tocar numa (sem onPick, não se pode escolher). */
   picked?: number;
   onPick?: (i: number) => void;
+  /** Opções erradas que uma ajuda tirou (Party). */
+  hidden?: number[];
   /** Nomes de quem escolheu cada opção (pílulas à direita). */
   votes?: string[][];
 }
@@ -25,7 +27,7 @@ interface Props {
 /** Vibração curta ao mostrar a certa: uma se acertaste, três se não (só onde o browser deixa). */
 const buzz = (right: boolean) => navigator.vibrate?.(right ? 40 : [30, 60, 30, 60, 30]);
 
-export function GlassCard({ color, options, correct = -1, delayMs = 0, lyric, revealed = false, picked, onPick, votes }: Props) {
+export function GlassCard({ color, options, correct = -1, delayMs = 0, lyric, revealed = false, picked, onPick, hidden, votes }: Props) {
   const [shown, setShown] = useState(-1);
   useEffect(() => {
     if (correct < 0) { setShown(-1); return; }
@@ -62,9 +64,9 @@ export function GlassCard({ color, options, correct = -1, delayMs = 0, lyric, re
               </>
             );
             return (
-              <li key={i} className={[state, i === picked ? 'picked' : ''].filter(Boolean).join(' ') || undefined}>
+              <li key={i} className={[state, i === picked ? 'picked' : '', hidden?.includes(i) ? 'gone' : ''].filter(Boolean).join(' ') || undefined}>
                 {onPick
-                  ? <button type="button" className="choice-btn" aria-pressed={i === picked} onClick={() => { navigator.vibrate?.(10); onPick(i); }}>{content}</button>
+                  ? <button type="button" className="choice-btn" aria-pressed={i === picked} disabled={hidden?.includes(i)} onClick={() => { navigator.vibrate?.(10); onPick(i); }}>{content}</button>
                   : content}
               </li>
             );

@@ -21,6 +21,7 @@ export function streamsIn(rows: [title: string, streams: number][]): StreamsOf {
 
 class SpotifyStreamsService {
   private readonly artists = new Map<string, Promise<StreamsOf>>();
+  private readonly ids = new Map<string, Promise<string[]>>();
 
   /** Totais das músicas de um artista. Sem dados devolve sempre undefined; uma falha de rede não fica guardada. */
   artist(name: string): Promise<StreamsOf> {
@@ -33,19 +34,33 @@ class SpotifyStreamsService {
     return this.artists.get(key)!;
   }
 
+  /** Total de cada disco: a soma das audições das suas músicas. Vêm todas as edições, sem as compilações; [] = o kworb não segue o artista. */
+  async albums(name: string): Promise<[title: string, streams: number][]> {
+    return (await Promise.all((await this.idsOf(name)).map((id) => this.page(id, 'albums')))).flat();
+  }
+
+  private idsOf(name: string) {
+    const key = normalize(name);
+    if (!this.ids.has(key)) {
+      // O MusicBrainz é mais lento (1 pedido por segundo), mas tem mais brasileiros.
+      const p = wikidata.spotifyIds(name).then((ids) => (ids.length ? ids : musicBrainz.spotifyIds(name)));
+      this.ids.set(key, p);
+      p.catch(() => this.ids.delete(key));
+    }
+    return this.ids.get(key)!;
+  }
+
   private async load(name: string) {
-    let ids = await wikidata.spotifyIds(name);
-    if (!ids.length) ids = await musicBrainz.spotifyIds(name); // mais lento (1 pedido por segundo), mas tem mais brasileiros
-    const pages = await Promise.all(ids.map((id) => this.page(id)));
+    const pages = await Promise.all((await this.idsOf(name)).map((id) => this.page(id, 'songs')));
     return streamsIn(pages.flat());
   }
 
-  private async page(id: string): Promise<[string, number][]> {
-    const res = await fetch(`/streams/${id}_songs.html`);
+  private async page(id: string, kind: 'songs' | 'albums'): Promise<[string, number][]> {
+    const res = await fetch(`/streams/${id}_${kind}.html`);
     if (res.status === 404) return []; // artista que o kworb não segue
     if (!res.ok) throw new Error(`kworb ${res.status}`);
     const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-    return [...doc.querySelectorAll('td a[href*="open.spotify.com/track/"]')].map((a) => [
+    return [...doc.querySelectorAll(`td a[href*="open.spotify.com/${kind === 'songs' ? 'track' : 'album'}/"]`)].filter((a) => !a.previousSibling?.textContent?.includes('^')).map((a) => [ // ^ = compilação
       a.textContent ?? '',
       Number(a.closest('td')?.nextElementSibling?.textContent?.replace(/,/g, '')) || 0,
     ]);

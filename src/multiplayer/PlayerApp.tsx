@@ -15,7 +15,9 @@ import { Whiteboard } from './Whiteboard';
 import { VotePanel } from './VotePanel';
 import { PlayersPanel } from './PlayersPanel';
 import { Countdown, TeamList, TimeBar, WedgePie } from './PartyBits';
-import { TEAM_NAMES, standing } from './party';
+import { DIE_MS, TEAM_NAMES, WALK_MS, canAnswer, standing } from './party';
+import { BONUS_TEXT, Die, PartyBoard, squareName, turnText } from './PartyBoard';
+import { Results, partyOutcome } from './Results';
 import { sortPlayers } from './players';
 import { contextFor, sideFor } from '../categories/sides';
 import { RESULT_DELAY_MS, correctIndex } from './roundCategory';
@@ -23,8 +25,8 @@ import { CheckIcon, GearIcon } from '../components/icons';
 import { modals } from '../modals/ModalService';
 import { whisper } from '../services/WhisperService';
 import {
-  type Answer, type Command, type Hum, type Session, answerHum, isCode, joinSession, leaveSession, myNameIn, normalizeCode, pickArtist, sendCommand, sendHeard, setHost, setNextCategory,
-  setSessionSettings, submitAnswer, watchConnection, watchHum, watchMyAnswer, watchPlayerView,
+  type Answer, type Command, type Hum, type Session, answerHum, castVotes, chooseSquare, isCode, joinSession, leaveSession, myNameIn, normalizeCode, pickArtist, rollDie, sendCommand, sendHeard, setHost, setNextCategory,
+  setSessionSettings, submitAnswer, watchConnection, watchHum, watchMyAnswer, watchPlayerView, watchResults,
 } from './session';
 
 type View = Omit<Session, 'answers' | 'pick' | 'hum'>;
@@ -38,7 +40,7 @@ function SettingsPanels({ settings, update, setStatus }: { settings: Settings; u
       <SongsPanel settings={settings} update={update} setStatus={setStatus} tv />
       {settings.mode !== 'playlists' && <FamePanel settings={settings} update={update} />}
       {settings.mode === 'artists' && <ArtistsPanel settings={settings} update={update} setStatus={setStatus} />}
-      {settings.mode === 'decades' && <LanguagesPanel settings={settings} update={update} />}
+      {(settings.mode === 'decades' || settings.mode === 'party') && <LanguagesPanel settings={settings} update={update} />}
       <ClipPanel settings={settings} update={update} />
     </div>
   );
@@ -107,10 +109,19 @@ export interface PhoneTv {
   join: React.ReactNode;
   /** Progresso do excerto e avisos. */
   now: React.ReactNode;
-  results: React.ReactNode;
   gameOver: React.ReactNode;
   /** Sair daqui acaba o jogo para todos. */
   onLeave: () => void;
+}
+
+/** Mostra o conteúdo só depois de o dado ou o peão pararem. */
+function AfterRoll({ ms, children }: { ms: number; children: React.ReactNode }) {
+  const [done, setDone] = useState(!ms);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDone(true), ms);
+    return () => clearTimeout(timer);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return done ? children : null;
 }
 
 export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv?: PhoneTv }) {
@@ -128,13 +139,21 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
   useEffect(() => (me ? watchPlayerView(code, setView) : undefined), [me, code]);
   useEffect(() => (me ? watchMyAnswer(code, me, setAnswer) : undefined), [me, code]);
   // Só quem cantarola ouve a música: a escolhê-la (a minha vez) e durante a ronda.
-  const humming = !!me && (view?.turn ? view.turn.player === me : view?.round?.hummer === me);
+  const humming = !!me && (view?.turn ? !!view.turn.teams && view.turn.player === me : view?.round?.hummer === me);
   const [hum, setHum] = useState<Hum | null>(null);
   useEffect(() => {
     if (!humming) { setHum(null); return; }
     return watchHum(code, setHum);
   }, [humming, code]);
   useEffect(() => (me ? watchConnection(setOnline) : undefined), [me]);
+  // Sem TV (quem faz de TV é um dos jogadores), cada telemóvel mostra as respostas de todos.
+  const noTv = !!view?.players?.[view.tv];
+  const showAll = !!me && noTv && !!(view?.round?.locked || view?.round?.revealed);
+  const [all, setAll] = useState<Pick<Session, 'answers' | 'votes'>>({});
+  useEffect(() => {
+    if (!showAll) { setAll({}); return; }
+    return watchResults(code, setAll);
+  }, [showAll, code]);
 
   // Fechou o browser a meio do jogo e voltou: entra logo, sem formulário.
   const resumed = useRef(false);
@@ -264,10 +283,6 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
     const players = sortPlayers(view.players);
     const hostName = view.host ? view.players?.[view.host]?.name : undefined;
     const round = view.round;
-    // Sem TV, quem tem o ecrã das respostas é um dos jogadores.
-    const screenName = view.players?.[view.tv]?.name;
-    const screen = screenName ? `no telemóvel de ${screenName}` : 'na TV';
-
     if (view.state !== 'playing') {
       body = (
         <div className="player-lobby">
@@ -287,30 +302,50 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
         </div>
       );
     } else if (view.turn) {
-      const { player, artist, failed, teams } = view.turn;
+      const { player, artist, failed, teams, tone, rolls, queue } = view.turn;
+      const myRoll = rolls?.[me];
+      const challenger = tone ? player : undefined;
+      const [myMoves, choose] = [myRoll?.moves ?? [], (i: number) => { navigator.vibrate?.(12); chooseSquare(code, i).catch((err) => setError(message(err))); }];
       body = (
         <div className="player-round">
           <div className="player-round-head"><span>Ronda {view.turn.n} · {myScore} {myScore === 1 ? 'ponto' : 'pontos'}</span><WedgePie wedges={view.wedges?.[me]} /></div>
+          {/* Com TV o tabuleiro está lá; aqui só aparece para escolher a casa. */}
+          {(noTv || myMoves.length > 0) && <PartyBoard pos={view.pos} players={players} playing={rolls ? Object.keys(rolls) : challenger ? [challenger] : []} wedges={view.wedges?.[challenger ?? me]} moves={myMoves} onMove={choose} />}
+          {myRoll && <div className="turn-die"><Die key={myRoll.n} value={myRoll.die} /></div>}
           {teams && <TeamList teams={teams} players={players} />}
           {artist && hum ? (
             <>
               <HumSong title={hum.title} />
-              <p className="hint">Os outros têm de adivinhar. Não mostres o ecrã a ninguém!</p>
+              <p className="hint">A tua equipa tem de adivinhar. Não mostres o ecrã a ninguém!</p>
               <div className="hum-actions">
                 <button type="button" className="btn btn-green" disabled={hum.ok != null} onClick={() => replyHum(true)}>Conheço, começar</button>
                 <button type="button" className="btn btn-outline" disabled={hum.ok != null || !hum.left} onClick={() => replyHum(false)}>Não conheço, trocar ({hum.left})</button>
               </div>
               <p className="hint" role="status">{hum.ok === false ? 'A escolher outra música…' : 'Se não escolheres em 45 segundos, começa com esta.'}</p>
             </>
-          ) : artist ? <p className="player-wait"><i className="spinner" aria-hidden="true" />A preparar uma pergunta sobre {artist}…</p>
-            : player === me ? (
-              <>
-                <h1>É a tua vez!</h1>
-                <p className="player-ask">Escolhe um artista. A pergunta vai ser sobre uma música ou um álbum dele.</p>
-                {failed && <p className="status error" role="alert">Não consegui fazer uma pergunta sobre {failed}. Escolhe outro.</p>}
-                <ArtistSearch setStatus={setStatus} onPick={(a) => { pickArtist(code, a).catch((err) => setError(message(err))); }} />
-              </>
-            ) : <p className="player-wait"><i className="spinner" aria-hidden="true" />{view.players?.[player]?.name ?? 'Outro jogador'} está a escolher um artista…</p>}
+          ) : myMoves.length ? (
+            <AfterRoll key={`casa${myRoll!.n}`} ms={DIE_MS}>
+              <h1>Para onde queres andar?</h1>
+              <div className="move-list">
+                {myMoves.map((i, k) => <button key={i} type="button" className="btn btn-outline" onClick={() => choose(i)}><b>{k + 1}</b>{squareName(i, view.wedges?.[me])}</button>)}
+              </div>
+            </AfterRoll>
+          ) : myRoll && !myRoll.done ? (
+            <AfterRoll key={myRoll.n} ms={myRoll.n ? WALK_MS : 0}>
+              <h1>{myRoll.n ? 'Casa do dado: outra vez!' : 'Acertaste!'}</h1>
+              <button type="button" className="btn btn-green host-start" onClick={() => { navigator.vibrate?.(20); rollDie(code).catch((err) => setError(message(err))); }}>Lançar o dado</button>
+              <p className="hint">Depois escolhes para que lado andas. Num queijinho, jogas por ele com um artista à tua escolha.</p>
+            </AfterRoll>
+          ) : challenger === me && !artist ? (
+            <>
+              <h1>Estás no queijinho!</h1>
+              <p className="player-ask">{view.wedges?.[me]?.[tone!] ? 'Já tens este: jogas só por pontos.' : 'Para o ganhares tens de acertar e pelo menos um dos outros tem de falhar.'} Escolhe um artista.</p>
+              {failed && <p className="status error" role="alert">Não consegui fazer uma pergunta sobre {failed}. Escolhe outro.</p>}
+              <ArtistSearch setStatus={setStatus} used={view.used} onPick={(a) => { pickArtist(code, a).catch((err) => setError(message(err))); }} />
+            </>
+          ) : <p className="player-wait">{!(failed && !artist) && <i className="spinner" aria-hidden="true" />}{turnText(view.turn, players)}</p>}
+          {myRoll?.bonus && <p className="verdict won">{BONUS_TEXT[myRoll.bonus]}{myRoll.bonus === 'help' && ' Fica guardada para a próxima pergunta em que sirva.'}</p>}
+          {!!queue?.length && <p className="hint">A seguir no queijinho: {queue.map((c) => view.players?.[c.player]?.name).join(', ')}</p>}
         </div>
       );
     } else if (!round) {
@@ -331,14 +366,26 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
       const picking = !!cat?.options?.length && !!cat.picker;
       const choosing = !!cat?.options?.length && !cat.lyric && !picking;
       const open = !round.revealed && !round.locked;
+      const watching = !humming && !canAnswer(round, me); // cantarola a outra equipa
       const sent = answer?.round === round.n;
       const picked = sent ? answer.choice : undefined;
       const won = !!round.won?.[me];
       const points = round.limit ? round.points?.[me] ?? 0 : won ? 1 : 0;
       const verdict = humming ? (points ? `Adivinharam! +${points} pontos` : 'Ninguém adivinhou')
         : won || points ? `${won ? 'Certo!' : 'O teu lado ganhou!'}${points ? ` +${points} ${points === 1 ? 'ponto' : 'pontos'}` : ''}`
-        : picked == null ? 'Não respondeste' : 'Não foi desta';
+        : !sent ? 'Não respondeste' : cat?.lyric ? 'Os outros decidem se conta' : 'Não foi desta';
       const miss = picking && cat.picker!.closest && picked != null ? Math.abs(picked - correctIndex(round)) : 0;
+      const answers = all.answers ?? {};
+      const results = noTv && !open && (
+        <Results phone me={me} round={round.n} cat={cat} answers={answers} votes={all.votes} won={round.won}
+          players={players.filter(([id, p]) => canAnswer(round, id) && (!p.offline || answers[id]?.round === round.n))}
+          solution={round.revealed ? {
+            year: round.year ?? null, artist: round.artist ?? '', title: round.title ?? '',
+            category: cat && round.answer ? { name: cat.name, color: cat.color, answer: round.answer, correct: correctIndex(round) } : undefined,
+          } : undefined}
+          outcome={round.limit && round.revealed ? partyOutcome(round, players) : undefined}
+          onVote={(v) => { navigator.vibrate?.(12); castVotes(code, v).catch((err) => setError(message(err))); }} />
+      );
       // Respostas dos outros para votar (as minhas não).
       const voteTargets = players.filter(([id]) => id !== me && round.answered?.[id]).map(([id, p]) => ({ id, name: p.name }));
       body = (
@@ -351,21 +398,22 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
           {open && round.limit && <TimeBar key={`time${round.n}`} seconds={round.limit} />}
           {humming && !round.revealed ? hum && <HumSong title={hum.title} /> : cat && <p className="player-ask">{cat.ask}</p>}
           {/* As respostas já trazem as opções, com quem escolheu cada uma. */}
-          {!open && (choosing || picking) && tv?.results}
-          {cat && (!humming || round.revealed) && !(tv && choosing && !open) && ((cat.options && !picking) || cat.lyric) && (
+          {(choosing || picking) && results}
+          {cat && (!humming || round.revealed) && !(results && choosing) && ((cat.options && !picking) || cat.lyric) && (
             <GlassCard color={cat.color} options={cat.options} revealed={round.revealed} delayMs={RESULT_DELAY_MS}
               correct={round.revealed ? correctIndex(round) : -1}
-              picked={picked} onPick={choosing && open ? (i) => void send({ round: round.n, choice: i }) : undefined}
+              hidden={round.help?.[me]?.hide} picked={picked} onPick={choosing && open && !watching ? (i) => void send({ round: round.n, choice: i }) : undefined}
               lyric={cat.lyric && { shown: cat.lyric.shown, hidden: answerWords ?? Array<string>(cat.lyric.blanks).fill('') }} />
           )}
-          {round.revealed && !tv && !choosing && voteTargets.length > 0 && (
+          {round.revealed && !noTv && !choosing && voteTargets.length > 0 && (
             <VotePanel code={code} me={me} targets={voteTargets} color={cat?.color ?? 'var(--green)'} onError={(e) => setError(message(e))} />
           )}
           {round.revealed ? (
             <div className="player-reveal">
-              {cat?.options && !cat.lyric && (
+              {((cat?.options && !cat.lyric) || (cat?.lyric && round.limit)) && !watching && (
                 <p className={`verdict${won || points ? ' won' : ''}`}>{verdict}</p>
               )}
+              {round.rollers?.includes(me) && <p className="verdict won">Acertaste: lanças o dado!</p>}
               {round.wedge?.[me] && <p className="verdict won" style={{ background: cat?.color }}>Ganhaste o queijinho!</p>}
               <b className="b-year">{round.year ?? '????'}</b>
               <span>{round.artist} · <i>{round.title}</i></span>
@@ -373,19 +421,23 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
               {picking && picked != null && (
                 <span>Escolheste <b>{cat.options![picked]}</b>{miss > 0 && `, a ${miss} ${miss === 1 ? 'ano' : 'anos'}`}</span>
               )}
-              {!tv && <p className="hint">Vê as respostas de todos {screen}.</p>}
+              {!noTv && <p className="hint">Vê as respostas de todos na TV.</p>}
             </div>
-          ) : round.locked ? !tv && (
-            <p className="player-wait"><b>Results are in!</b><br />Vê as respostas {screen}.</p>
+          ) : round.locked ? !noTv && (
+            <p className="player-wait"><b>Results are in!</b><br />Olha para a TV.</p>
           ) : picking ? (
             <Picker key={round.n} options={cat.options!} sent={picked} onSubmit={(i) => void send({ round: round.n, choice: i })} />
           ) : choosing ? null : (
-            <Whiteboard key={round.n} round={round.n} onSubmit={send} sent={sent} />
+            <Whiteboard key={round.n} round={round.n} onSubmit={send} sent={sent} seconds={round.limit} />
           )}
           {/* Escritas: primeiro a resposta certa, depois os quadros com os votos. */}
-          {!open && !choosing && !picking && tv?.results}
+          {!choosing && !picking && results}
           {sent && open && <p className="hint">Resposta enviada. Podes mudá-la até revelarem.</p>}
-          {choosing && open && !sent && !humming && <p className="hint">Toca na tua resposta.</p>}
+          {open && round.help?.[me] && <p className="hint">{round.help[me].letters ? `Ajuda: começa por ${round.help[me].letters}` : 'Ajuda: metade das respostas erradas saiu.'}</p>}
+          {open && view.helps?.[me] && <p className="hint">Tens uma ajuda guardada.</p>}
+          {open && round.player && <p className="hint">{round.owned ? 'Este queijinho já está ganho: joga-se só por pontos.' : round.player === me ? 'Jogas pelo queijinho: acerta, e que alguém falhe.' : `${view.players?.[round.player]?.name ?? 'Outro jogador'} joga pelo queijinho. Se todos acertarem, não o leva.`}</p>}
+          {open && watching && <p className="hint">É o {TEAM_NAMES[round.teams![round.hummer!]]} a adivinhar.</p>}
+          {choosing && open && !sent && !humming && !watching && <p className="hint">Toca na tua resposta.</p>}
         </div>
       );
     }
@@ -407,7 +459,7 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
           </details>
           {isHost && view.turn && (
             <div className="host-controls" role="group" aria-label="Comandos do anfitrião">
-              <button type="button" className="btn btn-outline" disabled={!!view.turn.artist} onClick={() => command('next')}>Passar a vez</button>
+              <button type="button" className="btn btn-outline" disabled={!!view.turn.artist} onClick={() => command('next')}>{view.turn.failed ? 'Tentar outra vez' : 'Seguir sem esperar'}</button>
               {endButton}
             </div>
           )}
@@ -419,7 +471,7 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
               )}
               {/* Um só botão grande: o passo seguinte da ronda. */}
               <button type="button" className={`btn host-main ${closed ? 'btn-green' : 'host-reveal'}`} disabled={loading} onClick={() => (closed ? next() : command('reveal'))}>
-                {loading ? 'A escolher a música…' : closed ? (party ? 'Próxima vez' : 'Próxima música') : 'Revelar'}
+                {loading ? 'A escolher a música…' : closed ? (party ? 'Continuar' : 'Próxima música') : 'Revelar'}
               </button>
               <button type="button" className="btn btn-outline" disabled={loading} onClick={() => command('play')}>Tocar / parar</button>
               {closed && !tv
@@ -434,7 +486,7 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
   }
 
   return (
-    <div className={`player-app${tv ? ' phone-tv' : ''}`} style={me && view?.state === 'playing' && view.round?.cat ? { '--tint': view.round.cat.color } as React.CSSProperties : undefined}>
+    <div className={`player-app${tv || noTv ? ' phone-tv' : ''}`} style={me && view?.state === 'playing' && view.round?.cat ? { '--tint': view.round.cat.color } as React.CSSProperties : undefined}>
       <header className="player-top">
         <span className="brand-name">B-<b>Side</b></span>
         {me && <span className="pill">{code}</span>}

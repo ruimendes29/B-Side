@@ -21,9 +21,9 @@ export function SongsPanel({ settings, update, setStatus, tv }: { settings: Sett
       <h2>Músicas</h2>
       <Segmented value={settings.mode} options={tv ? TV_MODES : MODES} onChange={(mode) => update({ mode })} />
       {settings.mode === 'party' && (
-        <p className="hint">À vez, cada jogador escolhe um artista e todos respondem. Cada cor é um queijinho: ganha quem juntar os 6. Com 4 ou mais jogadores, de 4 em 4 rondas joga-se em equipa.</p>
+        <p className="hint">Todos respondem a todas as perguntas, com a categoria e o artista sorteados (das décadas e línguas daqui). Quem acerta lança o dado e escolhe para que lado anda. Quem parar num queijinho escolhe um artista que ainda não tenha saído e joga por ele: tem de acertar e pelo menos um dos outros tem de falhar. Ganha quem juntar os 6. Com 4 ou mais jogadores, de 4 em 4 rondas joga-se em equipa.</p>
       )}
-      {settings.mode === 'decades' && (
+      {(settings.mode === 'decades' || settings.mode === 'party') && (
         <div className="stack">
           <div className="chips" role="group" aria-label="Décadas">
             {DECADES.map((d) => (

@@ -53,15 +53,12 @@ export interface ArtistFacts {
   rival: ({ title: string } & Plays) | null;
 }
 
-/** Dados do modo Party (TV): perguntas sobre o artista que o jogador da vez escolheu. */
+/** Dados do modo Party (TV): perguntas sobre o artista da ronda. */
 export interface PartyFacts {
-  /** O álbum com mais fãs na Deezer e outros três com menos; vazio se não houver que chegue. */
-  albums: { title: string; fans: number }[];
-  /** Três músicas do artista menos ouvidas do que esta, segundo `source`; vazio se não houver. */
-  lesser: ({ title: string } & Plays)[];
-  source: keyof Plays;
-  /** Um verso que não diz o título. */
-  line: string | null;
+  /** O álbum com mais audições no Spotify (soma das músicas) e outros três com menos; vazio se não houver que chegue. */
+  albums: { title: string; streams: number }[];
+  /** Três músicas do artista menos ouvidas no Spotify do que esta; vazio se não houver. */
+  lesser: { title: string; streams?: number }[];
 }
 
 export interface Track extends Plays {
@@ -71,6 +68,7 @@ export interface Track extends Plays {
   artists: string[];
   album?: string;
   albumId?: number;
+  artistId?: number;
   year: number | null;
   /** Ano final (MusicBrainz + Deezer); resolve-se em segundo plano. */
   yearPromise: Promise<number | null>;

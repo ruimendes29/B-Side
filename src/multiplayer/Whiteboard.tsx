@@ -18,10 +18,12 @@ interface Props {
   round: number;
   onSubmit: (answer: Answer) => void;
   sent: boolean;
+  /** Com tempo limitado (Party): começa no teclado e, a acabar, envia sozinho o que estiver escrito. */
+  seconds?: number;
 }
 
-export function Whiteboard({ round, onSubmit, sent }: Props) {
-  const [mode, setMode] = useState<Mode>('draw');
+export function Whiteboard({ round, onSubmit, sent, seconds }: Props) {
+  const [mode, setMode] = useState<Mode>(seconds ? 'type' : 'draw');
   const [text, setText] = useState('');
   const [hasDrawing, setHasDrawing] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -113,6 +115,14 @@ export function Whiteboard({ round, onSubmit, sent }: Props) {
       ...(hasDrawing ? { drawing: exportDrawing() } : {}),
     });
   }
+
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  useEffect(() => {
+    if (!seconds) return;
+    const timer = window.setTimeout(() => submitRef.current(), seconds * 1000 - 1500);
+    return () => clearTimeout(timer);
+  }, [seconds]);
 
   return (
     <div className="board-wrap">

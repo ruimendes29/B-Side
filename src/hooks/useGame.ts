@@ -15,13 +15,17 @@ import type { CategoryTone } from '../theme/colors';
 import type { SetStatus } from './useStatus';
 
 export interface CategoryView extends Question { key: string; name: string; color: string; speed?: boolean; hum?: boolean }
-/** Modo Party: o artista do jogador da vez e as cores que lhe faltam. */
+/** Modo Party: num queijinho, a cor dele e o artista escolhido; nas outras rondas é tudo ao acaso. */
 export interface Turn {
-  artist: ArtistRef;
-  wanted: CategoryTone[];
+  artist?: ArtistRef;
+  tone?: CategoryTone;
   /** Mostra a música a quem a vai cantarolar, que a pode trocar `left` vezes: true = fica esta. Sem isto não se cantarola. */
   hum?: (t: Track, left: number) => Promise<boolean>;
 }
+/** Quantas músicas se experimentam até uma dar pergunta (num queijinho, da cor dele): do mesmo artista, ou de artistas ao acaso. */
+const TONE_TRIES = { chosen: 4, random: 6 };
+/** Party: quanto se espera pelo verso, se a cor do queijinho for a da letra ou se for ao acaso (aí sai outra categoria). */
+const LYRIC_WAIT_MS = { tone: 20_000, random: 1500 };
 /** Quantas vezes se pode trocar a música a cantarolar. */
 const HUM_REROLLS = 3;
 export interface Clip { startedAt: number; durationMs: number }
@@ -87,6 +91,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     stopTimer: 0,
     gen: 0, // sobe sempre que muda algo que afeta a escolha das músicas
     next: null as Next | null,
+    ahead: null as { gen: number; promise: Promise<Track> } | null, // Party: música ao acaso para a próxima ronda normal
     prepId: 0, // preparação atual; as anteriores param
     choice: settings.nextCategory,
     prefetchTimer: 0,
@@ -171,7 +176,14 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
   }
 
   function prefetch() {
-    if (r.next?.gen === r.gen || settingsRef.current.mode === 'party') return; // Party: falta saber o artista
+    if (settingsRef.current.mode === 'party') { // os queijinhos não: falta saber o artista
+      if (r.ahead?.gen === r.gen) return;
+      const promise = pick({ ...settingsRef.current, artists: [] });
+      promise.then((t) => player.preload(t.preview), () => {});
+      r.ahead = { gen: r.gen, promise };
+      return;
+    }
+    if (r.next?.gen === r.gen) return;
     const { gen } = r;
     const promise = upcoming();
     void promise.then(async (t) => {
@@ -318,8 +330,8 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
   /** Devolve true se a ronda começou. */
   async function nextTrack(turn?: Turn): Promise<boolean> {
     if (r.phase === 'loading') return false; // já vem uma a caminho (ex.: o anfitrião carregou duas vezes)
-    const s = turn ? { ...settingsRef.current, artists: [turn.artist] } : settingsRef.current;
-    if (s.mode === 'party' && !turn) return false; // quem começa a ronda é o jogador da vez
+    const s = turn ? { ...settingsRef.current, artists: turn.artist ? [turn.artist] : [] } : settingsRef.current;
+    if (s.mode === 'party' && !turn) return false; // quem começa as rondas é o TvApp
     const id = ++r.loadId;
     stopClip();
     r.revealed = false;
@@ -333,6 +345,31 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     r.next = null;
     clearTimeout(r.prefetchTimer);
     const wanted = chosenCategory(s);
+    /** Party: uma música que dê pergunta, da cor do queijinho se se jogar por um. */
+    const drawTone = async (at: Turn): Promise<Draw | null> => {
+      const seen: string[] = [];
+      const tries = at.artist ? TONE_TRIES.chosen : TONE_TRIES.random;
+      for (let i = 0; i < tries; i++) {
+        const ahead = !at.artist && r.ahead?.gen === r.gen ? r.ahead.promise.then((x) => (r.played.has(x.id) ? null : x), () => null) : null;
+        if (ahead) r.ahead = null;
+        const t = await (ahead ?? pick(s, seen).catch((e) => { if (i === tries - 1) throw e; return null; }));
+        if (id !== r.loadId) return null;
+        if (!t) continue;
+        seen.push(t.id);
+        const lyricTone = side.categories(ctx()).some((c) => c.key === 'chorus' && c.tone === at.tone);
+        if (!at.tone || lyricTone) await Promise.race([t.lyricCheck, sleep(LYRIC_WAIT_MS[lyricTone ? 'tone' : 'random'])]);
+        if (id !== r.loadId) return null;
+        const cat = side.draw({ ...ctx(), canHum: !!at.hum }, t, Math.random, r.recentCats, at.tone ? [at.tone] : []);
+        if (!cat || (at.tone && cat.tone !== at.tone)) continue;
+        void player.preload(t.preview);
+        if (cat.clip.reverse) reverseClip(t.preview).catch(() => {});
+        r.recentCats = [cat.key, ...r.recentCats].slice(0, 20);
+        // A cantarolar, as opções só se sabem depois de o jogador aceitar a música.
+        const question = cat.hum ? { ask: cat.ask } : cat.question(t, { ...ctx(), hurry: true });
+        return id === r.loadId ? { track: t, cat, question, chosen: true } : null;
+      }
+      throw new Error(at.tone ? 'Não encontrei uma pergunta desta cor.' : 'Não consegui preparar uma pergunta.');
+    };
     /** A música e a categoria sorteada para ela; null se a ronda foi cancelada. */
     const draw = async (): Promise<Draw | null> => {
       // Normalmente já está pronta (preparou-se durante a ronda anterior); se não, não se espera muito.
@@ -342,7 +379,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       // Se mudares as definições enquanto procura, recomeça com as definições novas.
       for (let i = 0; !t && i < 5; i++) {
         t = await pick(s).catch((e) => { if (e instanceof StaleError) return null; throw e; });
-        if (t && s.mode !== 'party') trackPicker.enrich(t);
+        if (t) trackPicker.enrich(t);
       }
       if (id !== r.loadId) return null;
       if (!t) throw new Error('As definições mudaram muitas vezes seguidas. Tenta outra vez.');
@@ -350,16 +387,15 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       // A categoria sorteia-se depois da música, só entre as que ela permite (ex.: a letra precisa de verso).
       // Pré-sorteada se a preparação acabou e o lado não mudou entretanto; senão, sorteia-se agora.
       const ready = prep && prep.track === t && prep.sideKey === sideKeyOf(s) && prep.cat ? prep : null;
-      const cat = ready?.cat ?? (wanted?.isAvailable(t, ctx()) ? wanted : null) ?? side.draw({ ...ctx(), canHum: !!turn?.hum }, t, Math.random, r.recentCats, turn?.wanted);
+      const cat = ready?.cat ?? (wanted?.isAvailable(t, ctx()) ? wanted : null) ?? side.draw(ctx(), t, Math.random, r.recentCats);
       if (!cat) return { track: t, cat, question: { ask: '' } };
       r.recentCats = [cat.key, ...r.recentCats].slice(0, 20);
       if (cat.clip.reverse) reverseClip(t.preview).catch(() => {});
-      // A cantarolar, as opções só se sabem depois de o jogador aceitar a música.
-      return { track: t, cat, chosen: cat === wanted, question: cat.hum ? { ask: cat.ask } : ready?.question ?? cat.question(t, { ...ctx(), hurry: true }) };
+      return { track: t, cat, chosen: cat === wanted, question: ready?.question ?? cat.question(t, { ...ctx(), hurry: true }) };
     };
     try {
-      const drawing = draw();
-      const spin = spinCategory(side.categories(ctx()), drawing);
+      const drawing = turn ? drawTone(turn) : draw();
+      const spin = spinCategory(side.categories(ctx()).filter((c) => !turn?.tone || c.tone === turn.tone), drawing);
       spin.catch(() => {}); // se `drawing` falhar primeiro, o erro que conta é o dele
       const drawn = await drawing;
       if (!drawn || !(await spin)) return false; // outra ronda começou entretanto
@@ -469,6 +505,13 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
       return nextTrack(turn);
     },
     stop: stopClip,
+    /** A resposta certa da pergunta atual, antes de revelar (Party, para as ajudas). */
+    async peek() {
+      const [cat, t] = [r.category, r.track];
+      if (!cat || !t) return null;
+      const right = await cat.answer(t, ctx());
+      return { answer: right, correct: r.question?.options ? cat.correctOption(t, r.question.options, right) : -1 };
+    },
     reveal() {
       player.unlock();
       if (r.revealed) void nextTrack();

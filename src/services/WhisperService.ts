@@ -8,6 +8,7 @@ const RATE = 16000; // o Whisper quer mono a 16 kHz
 const MIN_WORDS = 6;
 const SERVER_WAIT_MS = 60_000;
 const FAST_WAIT_MS = 10_000;
+const FAST_PAUSE_MS = 60_000; // depois de falhar (sem chave, limite de pedidos…), quanto tempo não se volta a tentar
 const LANGUAGE: Record<LangKey, string> = {
   en: 'english', pt: 'portuguese', br: 'portuguese', es: 'spanish', fr: 'french', it: 'italian', de: 'german',
 };
@@ -37,8 +38,16 @@ class WhisperService {
     this.remote = listener;
   }
 
+  private fastPausedUntil = 0;
+
   /** Palavras (normalizadas) que se ouvem no excerto, ou null se o Whisper não ouviu o suficiente ou falhou. */
-  heardWords(previewUrl: string, lang?: LangKey): Promise<Set<string> | null> {
+  async heardWords(previewUrl: string, lang?: LangKey): Promise<Set<string> | null> {
+    // Primeiro a Groq, em menos de 1 s e sem carregar o modelo; se não der, ouve-se aqui (ou no outro aparelho).
+    if (Date.now() >= this.fastPausedUntil) {
+      const text = await askFast(previewUrl, lang && LANGUAGE[lang]).catch(() => null);
+      if (text != null) return enough(text);
+      this.fastPausedUntil = Date.now() + FAST_PAUSE_MS;
+    }
     if (this.remote) return this.remote(previewUrl, lang).catch(() => null);
     // Uma transcrição de cada vez: em paralelo ficavam todas mais lentas.
     const job = this.queue.then(() => this.listen(previewUrl, lang && LANGUAGE[lang]));
@@ -47,9 +56,8 @@ class WhisperService {
   }
 
   private async listen(url: string, language?: string) {
-    const text = this.onServer ? await askServer(url, language) : await this.transcribe(await decode(url), language);
-    const words = new Set(normalize(text).split(' ').filter(Boolean));
-    return words.size >= MIN_WORDS ? words : null;
+    const audio = await decode(url);
+    return enough(await (this.onServer ? askServer(audio, language) : this.transcribe(audio, language)));
   }
 
   private transcribe(audio: Float32Array, language?: string) {
@@ -76,16 +84,26 @@ class WhisperService {
   }
 }
 
-/** Transcrição no servidor (api/hear.ts). A reserva envia o som em inteiros de 16 bits (menos de 1 MB). Há excertos com mais de 30 s, mas o jogo só toca os primeiros 30. */
-async function askServer(url: string, language?: string) {
-  const params = new URLSearchParams(language ? { language } : {});
-  // Primeiro o caminho rápido, só com o link; se não der (sem chave, limite ou falha), envia-se o som.
-  const fast = await fetch(`/api/hear?${new URLSearchParams([...params, ['url', url]])}`, { method: 'POST', signal: AbortSignal.timeout(FAST_WAIT_MS) }).catch(() => null);
-  if (fast?.ok) return ((await fast.json()) as { text: string }).text;
-  const audio = await decode(url);
-  const res = await fetch(`/api/hear?${params}`, {
+/** As palavras, ou null se forem poucas para se ter a certeza. */
+function enough(text: string) {
+  const words = new Set(normalize(text).split(' ').filter(Boolean));
+  return words.size >= MIN_WORDS ? words : null;
+}
+
+const query = (params: Record<string, string | undefined>) => new URLSearchParams(Object.entries(params).filter((p): p is [string, string] => !!p[1]));
+
+/** Transcrição na Groq (api/hear.ts), só com o link do excerto. */
+async function askFast(url: string, language?: string) {
+  const res = await fetch(`/api/hear?${query({ language, url })}`, { method: 'POST', signal: AbortSignal.timeout(FAST_WAIT_MS) });
+  if (!res.ok) throw new Error(`Whisper rápido: ${res.status}`);
+  return ((await res.json()) as { text: string }).text;
+}
+
+/** Transcrição no processador do servidor (api/hear.ts): envia o som em inteiros de 16 bits (menos de 1 MB). */
+async function askServer(audio: Float32Array, language?: string) {
+  const res = await fetch(`/api/hear?${query({ language })}`, {
     method: 'POST',
-    body: Int16Array.from(audio.subarray(0, RATE * 30), (v) => Math.max(-1, Math.min(1, v)) * 32767),
+    body: Int16Array.from(audio.subarray(0, RATE * 30), (v) => Math.max(-1, Math.min(1, v)) * 32767), // há excertos maiores, mas só tocam 30 s
     headers: { 'Content-Type': 'application/octet-stream' },
     signal: AbortSignal.timeout(SERVER_WAIT_MS),
   });

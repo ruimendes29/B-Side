@@ -1,6 +1,7 @@
 // A categoria como os telemóveis a veem: sem a resposta (sem Firebase, para se poder testar).
 import type { CategoryView } from '../hooks/useGame';
 import type { Picker } from '../categories/Category';
+import { normalize } from '../lib/util';
 
 /** A opção certa aparece 1,2 s depois de revelar, na TV e nos telemóveis (como a resposta da TV, em style.css). */
 export const RESULT_DELAY_MS = 1200;
@@ -67,4 +68,15 @@ export function roundWinners(
     return misses.filter((m) => !closest || m.miss === best).map((m) => m.id);
   }
   return Object.keys(round.answered ?? {}).filter((id) => tally(id, votes).ok);
+}
+
+/** Party, "Completar a letra": acerta quem escreveu as palavras certas (sem contar acentos nem pontuação) ou quem os outros aprovaram. */
+export function writtenWinners(
+  round: { n: number; answer?: string | null; answered?: Record<string, true> | null },
+  answers: Record<string, { round: number; text?: string }> = {},
+  votes: Record<string, Record<string, boolean>> = {},
+): string[] {
+  const right = normalize(round.answer);
+  return Object.keys(round.answered ?? {}).filter((id) => answers[id]?.round === round.n
+    && ((!!right && normalize(answers[id].text) === right) || tally(id, votes).ok));
 }

@@ -23,7 +23,7 @@ export function CategoriesPanel({ settings, update }: { settings: Settings; upda
           </ul>
         </details>
       )}
-      <p className="hint">Antes de cada música é sorteada uma destas categorias.</p>
+      <p className="hint">Antes de cada música é sorteada uma destas categorias.{settings.mode === 'party' && ' Num queijinho, sai a da cor dele.'}</p>
     </section>
   );
 }

@@ -13,7 +13,7 @@
     { "source": "/assets/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
   ],
   "rewrites": [
-    { "source": "/streams/:page([A-Za-z0-9]{22}_songs\\.html)", "destination": "https://kworb.net/spotify/artist/:page" },
+    { "source": "/streams/:page([A-Za-z0-9]{22}_(?:songs|albums)\\.html)", "destination": "https://kworb.net/spotify/artist/:page" },
     { "source": "/tv", "destination": "/index.html" },
     { "source": "/host", "destination": "/index.html" },
     { "source": "/j", "destination": "/index.html" },

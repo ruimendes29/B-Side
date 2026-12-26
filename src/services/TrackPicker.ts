@@ -59,7 +59,7 @@ export class TrackPicker {
     }).catch(() => {});
   }
 
-  /** Procura em segundo plano o verso e as audições. No Party não é preciso: a música já traz tudo e não toca nada antes. */
+  /** Procura em segundo plano o verso e as audições. No Party basta o verso: as audições já vêm com a música. */
   enrich(track: Track) {
     this.findLyric(track);
     this.findStreams(track);
@@ -95,6 +95,17 @@ export class TrackPicker {
     }
   }
 
+  /** Party: uma música ao acaso das décadas, línguas e fama das definições. Todos esperam por ela, por isso tenta menos do que o modo Décadas. */
+  private async partySong(s: Settings, exclude: Set<string>, blocked: BlockList): Promise<Track> {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const t = await this.byLanguage(s, exclude, blocked, [...s.decades]);
+      if (!t.artistId || !(await this.fitsLanguage(t))) continue;
+      const year = await Promise.race([this.resolveYear(t), sleep(YEAR_WAIT_MS).then(() => null)]);
+      if (year && inDecades(year, s.decades)) return { ...t, year, yearPromise: Promise.resolve(year) };
+    }
+    throw new Error('Não encontrei músicas destas décadas e línguas. Experimenta juntar mais décadas.');
+  }
+
   /**
    * Escolhe uma música. No modo por década, confirma o ano antes de aceitar:
    * as playlists misturam muitas vezes décadas ("anos 70/80/90").
@@ -113,9 +124,17 @@ export class TrackPicker {
     }
 
     if (s.mode === 'party') {
+      if (!s.artists.length) {
+        const song = await this.partySong(s, exclude, blocked);
+        const track = await party.pickTrack({ id: song.artistId!, name: song.artists[0] }, exclude, blocked, top, song);
+        this.findLyric(track);
+        return track;
+      }
       const track = await party.pickTrack(s.artists[0], exclude, blocked, top);
       // Sem resposta a tempo joga-se sem ano: a ronda não pode ficar presa à espera.
-      return { ...track, yearPromise: Promise.race([this.resolveYear(track), sleep(YEAR_WAIT_MS).then(() => null)]) };
+      const dated = { ...track, yearPromise: Promise.race([this.resolveYear(track), sleep(YEAR_WAIT_MS).then(() => null)]) };
+      this.findLyric(dated);
+      return dated;
     }
 
     if (s.mode === 'playlists') {

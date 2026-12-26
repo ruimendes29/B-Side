@@ -8,7 +8,7 @@ import { cleanDecoys, decoyPrompt } from './services/TitleDecoyService';
 import { ARTIST_SIDES, PARTY_SIDE, PARTY_TONES, SIDES } from './categories/sides';
 import { famousAlbums, lesserHits } from './services/PartyService';
 import { wav } from './services/reverseClip';
-import { hasWon, missingTones, nextPlayer, partyResult, standing, teamsFor } from './multiplayer/party';
+import { BOARD, CELLS, canAnswer, hasWon, helpFor, hubOf, missingAt, movesFor, partyResult, standing, stepsBetween, teamsFor } from './multiplayer/party';
 import { AgeCategory, ClosestYearCategory, ExactYearCategory, HitPodiumCategory, PopularityCategory, TimeCapsuleCategory } from './categories/Category';
 import { EVENTS } from './categories/events';
 import { coverSize, shuffle } from './lib/util';
@@ -16,6 +16,8 @@ import { itunesYear } from './services/ItunesService';
 import { TrackPool } from './services/TrackPool';
 import { spotifyStreams, streamsIn } from './services/SpotifyStreamsService';
 import { nextHost, sortPlayers } from './multiplayer/players';
+import { partyOutcome } from './multiplayer/Results';
+import { writtenWinners } from './multiplayer/roundCategory';
 import { isIos } from './services/WhisperService';
 import { RequestQueue } from './lib/RequestQueue';
 import { ArtistModeService } from './services/ArtistModeService';
@@ -323,83 +325,122 @@ describe('multiplayer', () => {
 describe('party', () => {
   const p = (joinedAt: number, offline?: boolean) => ({ name: `p${joinedAt}`, joinedAt, ...(offline ? { offline } : {}) });
   const list = sortPlayers({ a: p(1), b: p(2, true), c: p(3), d: p(4), e: p(5) });
-  const facts = { albums: [{ title: 'Best', fans: 9 }, { title: 'X', fans: 3 }, { title: 'Y', fans: 2 }, { title: 'Z', fans: 1 }], lesser: [{ title: 'l1' }, { title: 'l2' }, { title: 'l3' }], source: 'rank' as const, line: 'um verso qualquer aqui' };
-  const full = track({ party: facts, others: ['o1', 'o2', 'o3', 'o4'] });
+  const facts = { albums: [{ title: 'Best', streams: 9 }, { title: 'X', streams: 3 }, { title: 'Y', streams: 2 }, { title: 'Z', streams: 1 }], lesser: [{ title: 'l1' }, { title: 'l2' }, { title: 'l3' }] };
+  const full = track({ streams: 100, chorus: { shown: 'um verso', hidden: ['qualquer', 'aqui'] }, party: facts, others: ['o1', 'o2', 'o3', 'o4'] });
   const ctx = { artistNames: [], decades: [], canHum: true };
 
-  it('has a category for every wedge, all with options and the right one among them', async () => {
+  it('has a category for every wedge, with the right one among the options', async () => {
     const cats = PARTY_SIDE.categories(ctx);
     expect([...new Set(cats.map((c) => c.tone))]).toEqual(PARTY_TONES);
     for (const c of cats) {
       expect(c.isAvailable(full, ctx)).toBe(true);
-      const { options } = await c.question(full, ctx);
+      const { options, lyric } = await c.question(full, ctx);
+      if (lyric) { expect(await c.answer(full, ctx)).toBe('qualquer aqui'); continue; }
       const right = c.correctOption(full, options!, await c.answer(full, ctx));
       expect(options![right]).toBe({ party_album: 'Best', closest: '1987' }[c.key] ?? 'Song');
     }
   });
-  it('prefers the colours the player still needs, if the song allows it', () => {
+  it('prefers the colour of the wedge, if the song allows it', () => {
     for (let i = 0; i < 20; i++) expect(PARTY_SIDE.draw(ctx, full, Math.random, ['party_hit'], ['purple'])!.tone).toBe('purple');
     expect(PARTY_SIDE.draw(ctx, track(), Math.random, [], ['purple'])!.key).toBe('closest');
   });
-  it('passes the turn in joining order, skipping who is away', () => {
-    expect(nextPlayer(list)).toBe('a');
-    expect(nextPlayer(list, 'a')).toBe('c');
-    expect(nextPlayer(list, 'e')).toBe('a');
-    expect(nextPlayer(sortPlayers({ a: p(1) }), 'a')).toBe('a');
-    expect(nextPlayer([], 'a')).toBeNull();
+  it('has a ring with one way in to each wedge and squares that do not overlap', () => {
+    expect(BOARD.map((q) => q.tone).filter(Boolean)).toEqual(PARTY_TONES);
+    const all = [...CELLS, ...PARTY_TONES.map(hubOf)];
+    all.forEach(([x, y], i) => {
+      expect(Math.min(x, y, 100 - x, 100 - y)).toBeGreaterThan(5);
+      all.slice(0, i).forEach(([a, b]) => expect(Math.hypot(a - x, b - y)).toBeGreaterThan(8.8));
+    });
+  });
+  it('offers the squares at the distance of the die, both ways, and the missing wedges on the way', () => {
+    const all = Object.fromEntries(PARTY_TONES.map((t) => [t, true as const]));
+    expect(movesFor(2, 4, all)).toEqual([6, 28]);
+    expect(movesFor(2, 4, {})).toEqual([5, 0, 6, 28]);
+    expect(movesFor(undefined, 5, { yellow: true })).toEqual([25, 5]);
+    expect(missingAt(5, { yellow: true })).toBeUndefined();
+    expect([stepsBetween(28, 2), stepsBetween(2, 28), stepsBetween(3, 3)]).toEqual([4, -4, 0]);
+    expect(['help', 'points'].map((b) => BOARD.filter((q) => q.bonus === b).length)).toEqual([3, 3]);
+  });
+  it('gives help only where it makes sense, never hiding the right answer', () => {
+    const options = ['a', 'b', 'c', 'd'];
+    for (let i = 0; i < 20; i++) {
+      const { hide } = helpFor({ options }, 'c', 2)!;
+      expect(hide).toHaveLength(2);
+      expect(hide).not.toContain(2);
+    }
+    expect(helpFor({ lyric: {} }, 'stop explaining', -1)).toEqual({ letters: 's… e…' });
+    expect(helpFor({ options, picker: {} }, 'c', 2)).toBeNull();
+    expect(helpFor(null, '', -1)).toBeNull();
   });
   it('plays in balanced teams every fourth round, with four or more', () => {
     expect(teamsFor(3, list)).toBeNull();
     expect(teamsFor(4, list.slice(0, 4))).toBeNull();
     expect(Object.values(teamsFor(4, list)!).sort()).toEqual([0, 0, 1, 1]);
   });
-  it('gives the wedge to the turn player, or to the fastest if they miss', () => {
-    const at = { a: 30, b: 10, c: 20 };
-    expect(partyResult({ right: ['a', 'b', 'c'], at, player: 'a', speed: true })).toEqual({ points: { b: 3, c: 2, a: 1 }, wedge: ['a'] });
-    expect(partyResult({ right: ['c', 'b'], at, player: 'a' })).toEqual({ points: { b: 1, c: 1 }, wedge: ['b'] });
-    expect(partyResult({ right: [], at, player: 'a' })).toEqual({ points: {}, wedge: [] });
+  const at = { a: 30, b: 10, c: 20 };
+  it('gives the die to the first to get it right', () => {
+    expect(partyResult({ right: ['a', 'b', 'c'], at, speed: true })).toEqual({ points: { b: 3, c: 2, a: 1 }, wedge: [], rollers: ['b', 'c', 'a'] });
+    expect(partyResult({ right: ['c', 'a'], at }).rollers).toEqual(['c', 'a']);
+    expect(partyResult({ right: [], at }).rollers).toEqual([]);
   });
-  it('only hums when there is someone to guess', () => {
+  it('gives the wedge only if the challenger is right and someone else is not', () => {
+    const play = (right: string[]) => partyResult({ right, at, challenger: 'a', others: ['b', 'c'] });
+    expect(play(['a'])).toEqual({ points: { a: 1 }, wedge: ['a'], rollers: [] });
+    expect(play(['a', 'b']).wedge).toEqual(['a']);
+    expect(play(['a', 'b', 'c']).wedge).toEqual([]);
+    expect(play(['b']).wedge).toEqual([]);
+  });
+  it('hums only in teams, for the own team, and the hummer gets the die', () => {
     const hum = PARTY_SIDE.categories(ctx).find((c) => c.hum)!;
     expect(hum.isAvailable(full, ctx)).toBe(true);
     expect(hum.isAvailable(full, { ...ctx, canHum: false })).toBe(false);
-  });
-  it('gives the wedge to the hummer and the first to guess, or to nobody', () => {
-    const at = { a: 5, b: 20, c: 10 };
-    expect(partyResult({ right: ['a', 'b', 'c'], at, player: 'a', hummer: 'a', speed: true })).toEqual({ points: { a: 2, c: 3, b: 2 }, wedge: ['a', 'c'] });
-    expect(partyResult({ right: [], at, player: 'a', hummer: 'a', speed: true })).toEqual({ points: {}, wedge: [] });
+    const teams = { a: 0, b: 0, c: 1, d: 1 };
+    expect(['a', 'b', 'c'].map((id) => canAnswer({ hummer: 'a', teams }, id))).toEqual([false, true, false]);
+    expect(partyResult({ right: ['b', 'c'], at, teams, hummer: 'a' })).toEqual({ points: { a: 2, b: 2 }, wedge: [], rollers: ['a'] });
+    expect(partyResult({ right: ['c'], at, teams, hummer: 'a' }).rollers).toEqual([]);
   });
   it('gives the team round to the side with the larger share right', () => {
     const teams = { a: 0, b: 0, c: 1 };
-    expect(partyResult({ right: ['a', 'c'], at: {}, teams })).toEqual({ points: { c: 2 }, wedge: ['c'] });
-    expect(partyResult({ right: ['a', 'b', 'c'], at: {}, teams }).wedge).toEqual(['a', 'b', 'c']);
-    expect(partyResult({ right: [], at: {}, teams }).wedge).toEqual([]);
+    expect(partyResult({ right: ['a', 'c'], at, teams })).toEqual({ points: { c: 2 }, wedge: [], rollers: ['c'] });
+    expect(partyResult({ right: ['a', 'b', 'c'], at, teams }).rollers).toEqual(['b', 'c', 'a']); // empate: os dois lados
+    expect(partyResult({ right: [], at: {}, teams }).rollers).toEqual([]);
+  });
+  it('says what each round gave', () => {
+    const players = sortPlayers({ a: p(1), b: p(2) });
+    const round = { n: 1, cat: null, revealed: true };
+    expect(partyOutcome({ ...round, rollers: ['b'] }, players)).toBe('p2 acertou e lança o dado!');
+    expect(partyOutcome({ ...round, rollers: ['a', 'b'] }, players)).toBe('p1 e p2 acertaram e lançam o dado!');
+    expect(partyOutcome({ ...round, player: 'a', wedge: { a: true } }, players)).toBe('p1 ganha o queijinho!');
+    expect(partyOutcome({ ...round, player: 'a', won: { a: true } }, players)).toBe('Todos acertaram: p1 não leva o queijinho.');
+    expect(partyOutcome({ ...round, player: 'a' }, players)).toBe('p1 falhou: o queijinho fica na mesa.');
   });
   it('ranks by wedges first and wins with all six', () => {
     expect(standing(1, { pink: true })).toBeGreaterThan(standing(99));
     const five = { pink: true, yellow: true, blue: true, orange: true, purple: true } as const;
-    expect(missingTones(five)).toEqual(['red']);
     expect(hasWon(five)).toBe(false);
     expect(hasWon({ ...five, red: true })).toBe(true);
   });
-  it('picks a clear most famous studio album, counting editions once', () => {
-    const a = (title: string, fans: number, record_type = 'album') => ({ title, fans, record_type });
-    const discs = [a('Greatest Hits', 999), a('Top', 100), a('Top (Deluxe)', 120), a('Tie', 118), a('S', 500, 'single'), a('X', 50), a('Y', 40)];
-    expect(famousAlbums(discs)).toEqual([]); // sem o empate técnico só ficam dois errados
-    const [best, ...wrong] = famousAlbums([...discs, a('Z', 30)]);
-    expect(best).toEqual({ title: 'Top', fans: 120 });
+  it('picks the most played studio album of the artist, counting editions once', () => {
+    const own = ['Greatest Hits', 'Top', 'Tie', 'X', 'Y', 'Z', 'Led', 'Led II'].map((title) => ({ title, record_type: 'album' }));
+    const plays: [string, number][] = [['Greatest Hits', 999], ['Outro Disco', 500], ['Top', 100], ['Top (Deluxe)', 120], ['Tie', 118], ['X', 50], ['Y', 40]];
+    expect(famousAlbums(own, plays)).toEqual([]); // sem o empate técnico só ficam dois errados
+    const [best, ...wrong] = famousAlbums(own, [...plays, ['Z', 30]]);
+    expect(best).toEqual({ title: 'Top', streams: 120 });
     expect(wrong.map((x) => x.title).sort()).toEqual(['X', 'Y', 'Z']);
+    const sequels = famousAlbums(own, [['Led', 90], ['Led II', 50], ['X', 20], ['X Tour Edition', 30], ['Y', 10]]);
+    expect(sequels.map((x) => x.title).sort()).toEqual(['Led', 'Led II', 'X', 'Y']); // a edição conta com o próprio disco; o "II" não
   });
-  it('counts a longer edition name as the same album, but not a numbered sequel', () => {
-    const a = (title: string, fans: number) => ({ title, fans, record_type: 'album' });
-    const titles = famousAlbums([a('Led II', 50), a('Led', 90), a('Viva La Vida', 20), a('Viva La Vida or Death', 30), a('Other', 10)]).map((x) => x.title);
-    expect(titles.sort()).toEqual(['Led', 'Led II', 'Other', 'Viva La Vida or Death']);
+  it('accepts a written lyric that matches, or that the others approve', () => {
+    const round = { n: 2, answer: "stop explainin'", answered: { a: true as const, b: true as const, c: true as const } };
+    const answers = { a: { round: 2, text: 'Stop Explainin' }, b: { round: 2, text: 'tell me' }, c: { round: 2, text: 'stop explaining' }, d: { round: 1, text: 'stop explainin' } };
+    expect(writtenWinners(round, answers)).toEqual(['a']);
+    expect(writtenWinners(round, answers, { a: { c: true }, b: { c: true, a: false } })).toEqual(['a', 'c']);
   });
-  it('compares hits with one source only', () => {
-    const o = (title: string, rank: number, streams?: number) => ({ title, rank, streams });
-    expect(lesserHits({ rank: 9, streams: 100 }, [o('a', 99, 1), o('b', 99, 2), o('c', 99, 3)]).source).toBe('streams');
-    expect(lesserHits({ rank: 9, streams: 100 }, [o('a', 1, 1), o('b', 2), o('c', 3)]).source).toBe('rank');
-    expect(lesserHits({ rank: 1 }, [o('a', 5)]).lesser).toEqual([]);
+  it('compares hits only with Spotify totals', () => {
+    const o = (title: string, streams?: number) => ({ title, streams });
+    expect(lesserHits({ streams: 100 }, [o('a', 1), o('b', 2), o('c', 3), o('d', 99), o('e')]).map((x) => x.title).sort()).toEqual(['a', 'b', 'c']);
+    expect(lesserHits({ streams: 100 }, [o('a', 1), o('b')])).toEqual([]);
+    expect(lesserHits({ rank: 9 }, [o('a', 1), o('b', 2), o('c', 3)])).toEqual([]);
   });
   it('writes a playable wav', () => {
     const w = wav(new Float32Array([1, -1, 0]), 44100);

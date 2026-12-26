@@ -13,7 +13,7 @@ import {
 import type { ArtistRef, LangKey, Settings } from '../types';
 import type { RoundCategory } from './roundCategory';
 import type { Player } from './players';
-import type { Teams, Turn, Wedges } from './party';
+import { BOARD, BONUS_POINTS, type Challenge, type Help, type Positions, type Roll, type Teams, type Turn, type Wedges } from './party';
 import { app, emulator } from './firebaseApp';
 
 const auth = initializeAuth(app, { persistence: emulator ? browserSessionPersistence : [indexedDBLocalPersistence, browserLocalPersistence] });
@@ -41,8 +41,16 @@ export interface RoundInfo {
   /** Quem ganhou o ponto, nas categorias com opções (os telemóveis não veem as respostas dos outros). */
   won?: Record<string, true> | null;
   // ---------- Modo Party ----------
-  /** De quem é a vez. */
+  /** Quem joga por um queijinho nesta ronda. */
   player?: string;
+  /** Quem acertou e lança o dado, pela ordem de quem foi mais rápido. */
+  rollers?: string[];
+  /** Numa pergunta de queijinho: os outros que também estão em queijinhos, para jogarem a seguir. */
+  queue?: Challenge[];
+  /** O jogador já tinha este queijinho: joga na mesma, mas só por pontos. */
+  owned?: boolean;
+  /** Ajudas gastas nesta pergunta. */
+  help?: Record<string, Help>;
   /** Quem cantarola nesta ronda (não responde). */
   hummer?: string;
   teams?: Teams | null;
@@ -71,10 +79,15 @@ export interface Session {
   answers?: Record<string, Answer>;
   /** Pontos de cada jogador (só a TV escreve). Sem entrada = 0. */
   scores?: Record<string, number>;
-  /** Modo Party: a vez de quem está a escolher o artista (null durante a pergunta), a escolha e os queijinhos. */
+  /** Modo Party: o que se passa entre duas perguntas (null durante a pergunta), a escolha do artista, os queijinhos e os peões. */
   turn?: Turn | null;
   pick?: ArtistRef | null;
   wedges?: Record<string, Wedges>;
+  pos?: Positions;
+  /** Artistas já escolhidos nos queijinhos deste jogo (id -> nome): não se repetem. */
+  used?: Record<string, string>;
+  /** Quem tem uma ajuda guardada. */
+  helps?: Record<string, true>;
   hum?: Hum | null;
   /** votes[quemVota][emQuem] = true (aprova) / false (rejeita), da ronda atual. */
   votes?: Record<string, Record<string, boolean>>;
@@ -91,6 +104,11 @@ export interface Session {
 export interface Hum { title: string; left: number; ok?: boolean }
 
 export interface LyricJob { preview: string; lang?: LangKey }
+
+/** O "jogador" que recebe os pedidos para lançar o dado. */
+export const DIE = 'dado';
+/** O mesmo, para escolher a casa. */
+export const squareKey = (square: number) => `casa${square}`;
 
 export type Command = 'start' | 'play' | 'reveal' | 'next' | 'replay' | 'end';
 
@@ -143,8 +161,8 @@ export function watchSession(code: string, cb: (s: Session | null) => void) {
     const s: Session | null = snap.val();
     // Sem `tv` também conta como apagada: no /host a TV é jogadora, e ao cair a ligação sobra só o `offline` dela.
     if (s?.tv || !last) { last = s ?? last; cb(s); return; }
-    const { tv, state, host, settings, players, round, scores, turn, wedges } = last;
-    void set(at(code), plain({ tv, state, host, settings, players, round, scores, turn, wedges }))
+    const { tv, state, host, settings, players, round, scores, turn, wedges, pos, used, helps } = last;
+    void set(at(code), plain({ tv, state, host, settings, players, round, scores, turn, wedges, pos, used, helps }))
       .then(() => onDisconnect(at(code)).remove());
   });
 }
@@ -161,11 +179,28 @@ export const setHost = (code: string, host: string | null) => set(at(code, 'host
 export const removePlayer = (code: string, id: string) => remove(at(code, `players/${id}`));
 export const setState = (code: string, state: Session['state']) => set(at(code, 'state'), state);
 /** Nova ronda: apaga as respostas e os votos da anterior, e a categoria escolhida, que só vale uma vez. */
-export const startRound = (code: string, round: RoundInfo) => update(at(code), { round: plain(round), answers: null, votes: null, turn: null, pick: null, 'settings/nextCategory': null });
-/** Modo Party: é a vez deste jogador escolher um artista. */
+export const startRound = (code: string, round: RoundInfo, used?: { id: number; name: string }) => update(at(code), { ...(used ? { [`used/${used.id}`]: used.name } : {}), round: plain(round), answers: null, votes: null, turn: null, pick: null, 'settings/nextCategory': null });
+/** Modo Party: passo entre perguntas. */
 export const setTurn = (code: string, turn: Turn) => update(at(code), { turn: plain(turn), pick: null, hum: null });
+/** O dado e as casas passam a poder receber votos: é por aí que cada telemóvel lança e escolhe (ver rollDie). */
+export const openRolls = (code: string, turn: Turn) => update(at(code), {
+  turn: plain(turn), pick: null, hum: null, [`round/answered/${DIE}`]: true,
+  ...Object.fromEntries(BOARD.map((_, i) => [`round/answered/${squareKey(i)}`, true])),
+});
+/** O que saiu a um jogador ou, com `square`, a casa que escolheu e o bónus que lá havia. */
+export const setRoll = (code: string, id: string, roll: Roll, square?: number) => update(at(code), {
+  [`turn/rolls/${id}`]: plain(roll), [`votes/${id}`]: null,
+  ...(square == null ? {} : { [`pos/${id}`]: square }),
+  ...(roll.bonus === 'help' ? { [`helps/${id}`]: true } : {}),
+  ...(roll.bonus === 'points' ? { [`scores/${id}`]: increment(BONUS_POINTS) } : {}),
+});
+/** Acabou o "3, 2, 1": a pergunta, com as ajudas de quem as tinha guardadas. */
+export const openQuestion = (code: string, cat: RoundCategory | null, help: Record<string, Help>) => update(at(code), {
+  'round/cat': plain(cat), 'round/countdown': null, 'round/help': plain(help),
+  ...Object.fromEntries(Object.keys(help).map((id) => [`helps/${id}`, null])),
+});
 /** Jogo novo: todos com 0 pontos e sem a ronda do jogo anterior. */
-export const resetGame = (code: string) => update(at(code), { scores: null, round: null, answers: null, votes: null, turn: null, pick: null, wedges: null, hum: null });
+export const resetGame = (code: string) => update(at(code), { scores: null, round: null, answers: null, votes: null, turn: null, pick: null, wedges: null, pos: null, used: null, helps: null, hum: null });
 export const awardPoints = (code: string, points: Record<string, number>) =>
   update(at(code, 'scores'), Object.fromEntries(Object.entries(points).map(([u, n]) => [u, increment(n)])));
 export const awardWedge = (code: string, uids: string[], tone: string) =>
@@ -269,7 +304,7 @@ export function watchPlayerView(code: string, cb: (s: Omit<Session, 'answers'> |
   const emit = () => cb(exists ? { ...(view as Session) } : null);
   const subs = [
     onValue(at(code, 'tv'), (s) => { exists = s.exists(); view.tv = s.val() ?? undefined; emit(); }),
-    ...(['state', 'host', 'settings', 'players', 'round', 'scores', 'lyricJobs', 'turn', 'wedges'] as const).map((key) =>
+    ...(['state', 'host', 'settings', 'players', 'round', 'scores', 'lyricJobs', 'turn', 'wedges', 'pos', 'used', 'helps'] as const).map((key) =>
       onValue(at(code, key), (s) => { (view as Record<string, unknown>)[key] = s.val() ?? undefined; emit(); })),
   ];
   return () => subs.forEach((off) => off());
@@ -287,8 +322,21 @@ export const setNextCategory = (code: string, key: string | null) => set(at(code
 export const sendCommand = (code: string, action: Command) => push(at(code, 'commands'), { action });
 export const submitAnswer = async (code: string, answer: Answer, timed = false) =>
   set(at(code, `answers/${await signIn()}`), timed ? { ...answer, at: serverTimestamp() } : answer);
-/** Modo Party: o artista que escolhi, na minha vez. */
+/** Modo Party: o artista que escolhi, no queijinho. */
 export const pickArtist = (code: string, { id, name }: ArtistRef) => set(at(code, 'pick'), { id, name: name.slice(0, 100) });
+/**
+ * Modo Party: lançar o dado, quando acerto. O número sai na TV. Vai como um voto num jogador que não existe, porque os votos são o único
+ * sítio em que as regras da base de dados deixam todos escrever ao mesmo tempo depois de revelar: assim não é preciso publicar outras.
+ */
+export const rollDie = (code: string) => castVotes(code, { [DIE]: true });
+/** Modo Party: a casa para onde quero andar. */
+export const chooseSquare = (code: string, square: number) => castVotes(code, { [squareKey(square)]: true });
+/** Sem TV: as respostas e os votos de todos. Só depois de fechar a ronda, para não se verem antes (e os desenhos pesam). */
+export function watchResults(code: string, cb: (r: Pick<Session, 'answers' | 'votes'>) => void) {
+  const all: Pick<Session, 'answers' | 'votes'> = {};
+  const subs = (['answers', 'votes'] as const).map((key) => onValue(at(code, key), (s) => { all[key] = s.val() ?? undefined; cb({ ...all }); }));
+  return () => subs.forEach((off) => off());
+}
 /** Modo Party: a música que vou cantarolar. */
 export const watchHum = (code: string, cb: (h: Hum | null) => void) => onValue(at(code, 'hum'), (s) => cb(s.val()));
 /** Fico com esta música (true) ou quero outra (false). */

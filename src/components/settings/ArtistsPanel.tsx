@@ -6,8 +6,8 @@ import { MAX_ARTISTS, type UpdateSettings } from '../../hooks/useSettings';
 import type { SetStatus } from '../../hooks/useStatus';
 import { deezer } from '../../services/DeezerService';
 
-/** Pesquisa de artistas na Deezer. */
-export function ArtistSearch({ onPick, setStatus }: { onPick: (a: ArtistRef) => void; setStatus: SetStatus }) {
+/** Pesquisa de artistas na Deezer. `used`: os que já não se podem escolher (Party). */
+export function ArtistSearch({ onPick, setStatus, used }: { onPick: (a: ArtistRef) => void; setStatus: SetStatus; used?: Record<string, string> }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ArtistRef[] | null>(null);
   const id = useId();
@@ -40,8 +40,8 @@ export function ArtistSearch({ onPick, setStatus }: { onPick: (a: ArtistRef) => 
       </div>
       <ul className="artist-results">
         {results?.map((a) => (
-          <li key={a.id}><button type="button" onClick={() => { onPick(a); setQuery(''); }}>
-            {a.picture && <img src={a.picture} alt="" />}<span>{a.name}</span>
+          <li key={a.id}><button type="button" disabled={!!used?.[a.id]} onClick={() => { onPick(a); setQuery(''); }}>
+            {a.picture && <img src={a.picture} alt="" />}<span>{a.name}{used?.[a.id] && ' (já saiu)'}</span>
           </button></li>
         ))}
         {results?.length === 0 && <li className="empty">Nenhum artista encontrado.</li>}

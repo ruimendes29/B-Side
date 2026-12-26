@@ -58,28 +58,35 @@ Abre `/tv` na TV e entra com o telemóvel pelo código. Há sempre um só anfitr
 
 Abre `/host` ("Só telemóveis" no topo do site) no telemóvel do anfitrião, escreve o nome e carrega em "Criar jogo". Esse telemóvel faz de TV: mostra o QR, toca a música e mostra as respostas de todos, e o anfitrião também joga nele. Os outros entram em `/j/CODIGO`, como no modo TV.
 
+- As respostas de todos, os votos e o tabuleiro do Party aparecem em todos os telemóveis.
 - O ecrã fica ligado sozinho, quando o browser deixa. Se o anfitrião sair ou recarregar a página, o jogo acaba para todos.
 
 ### Modo Party
 
-O anfitrião escolhe **Party** em "Músicas", nas definições do jogo no telemóvel. À vez, cada jogador escolhe um artista e **todos** respondem a uma pergunta sobre ele, depois de um "3, 2, 1" e com tempo limitado. Cada cor é um queijinho e ganha quem juntar os 6 primeiro.
+O anfitrião escolhe **Party** em "Músicas", nas definições do jogo no telemóvel. **Todos** respondem a todas as perguntas, com a categoria e o artista sorteados, depois de um "3, 2, 1" e com tempo limitado. Todos os que acertam lançam o dado, ao mesmo tempo, e andam com o peão no tabuleiro: um anel ondulado, com uma casa grande de queijinho por cor à volta do centro. Ganha quem juntar os 6 queijinhos primeiro.
 
-| Queijinho | Pergunta (sempre com opções) |
+| Queijinho | Pergunta |
 |---|---|
-| Rosa | O álbum mais famoso (mais fãs na Deezer) · **rapidez** |
+| Rosa | O álbum mais famoso: o mais ouvido no Spotify, somando todas as músicas · **rapidez** |
 | Amarelo | Em que ano saiu? Ganha quem ficar mais perto |
 | Azul | Ao contrário: que música é? |
 | Laranja | Dois segundos: que música é? · **rapidez** |
-| Laranja | Boca fechada: o jogador da vez cantarola e os outros adivinham a música · **rapidez** |
-| Roxo | De que música é este verso? (não toca nada) |
-| Vermelho | O maior êxito: qual destas quatro é a mais ouvida? · **rapidez** |
+| Laranja | Boca fechada: em equipa, um cantarola e os colegas adivinham a música · **rapidez** |
+| Roxo | Completar a letra: escreve-se o fim de um verso que não se ouve no excerto |
+| Vermelho | O maior êxito: qual destas quatro é a mais ouvida no Spotify? · **rapidez** |
 
-- **Categoria:** é sorteada, de preferência entre as cores que faltam ao jogador da vez.
-- **Pontos:** 1 por acertar; na rapidez, 3 para o primeiro, 2 para o segundo e 1 para os outros. Conta a hora do servidor.
-- **Queijinho:** é do jogador da vez, se acertar. Se falhar, rouba-o quem acertou primeiro.
-- **Boca fechada:** a música do artista escolhido aparece só no telemóvel do jogador da vez, que tem de a cantarolar sem abrir a boca. Se não a conhecer, pode trocá-la até 3 vezes. Os outros têm 45 segundos. Se alguém acertar, quem cantarolou ganha 2 pontos, e o queijinho é dele e do primeiro a acertar. Precisa de 2 jogadores ligados e não sai nas rondas de equipa.
-- **Equipas:** com 4 ou mais jogadores ligados, de 4 em 4 rondas joga-se Lado A contra Lado B. Ganha o lado com maior parte a acertar (num empate ganham os dois) e todos os seus levam o queijinho e 2 pontos.
-- O anfitrião pode **passar a vez**. Se o jogador da vez se desligar, passa sozinha ao fim de 15 segundos.
+- **Lançar o dado:** todos os que acertam (no ano, os mais próximos). Depois cada um escolhe a casa: a essa distância para um lado ou para o outro, ou um queijinho que lhe falte e por que passe no caminho. Quem não lançar ou não escolher em 15 segundos, joga sozinho.
+- **Casa de queijinho:** quem lá parar escolhe o artista e a pergunta é da cor da casa. Todos respondem, mas ele só ganha o queijinho se acertar e pelo menos um dos outros falhar (não responder é falhar). Se parar num que já tem, joga na mesma, só por pontos.
+- **Vários em queijinhos:** jogam à vez, pela ordem de quem acertou primeiro.
+- **Artistas:** um artista já escolhido num queijinho não se repete no mesmo jogo, seja por quem for.
+- **Letra:** conta logo quem escrever as palavras certas, sem ligar a acentos nem pontuação. As outras respostas decidem-nas os votos, antes de o anfitrião continuar.
+- **Casas especiais:** dado (lança-se outra vez, 6 casas), ajuda (3) e +2 pontos (3). A ajuda fica guardada até à próxima pergunta em que sirva: nas opções tira metade das erradas e na letra dá a primeira letra de cada palavra. Só se guarda uma.
+- **Definições:** as décadas, as línguas e a fama escolhem as músicas das rondas normais. Nos queijinhos conta só a fama, dentro do artista escolhido.
+- **Tentar outra vez:** se falhar, fica na casa. Quando voltar a acertar, tenta outra vez em vez de lançar o dado.
+- **Pontos:** 1 por acertar; na rapidez, 3 para o primeiro, 2 para o segundo e 1 para os outros. Conta a hora do servidor. Só desempatam.
+- **Equipas:** com 4 ou mais jogadores ligados, de 4 em 4 rondas joga-se Lado A contra Lado B. O lado com maior parte a acertar ganha 2 pontos para cada um (num empate, os dois), e lançam o dado os que acertaram desse lado.
+- **Boca fechada:** só nas rondas de equipa. Um jogador cantarola a música sem abrir a boca e só a equipa dele responde. Se alguém adivinhar, a equipa ganha 2 pontos e quem cantarolou lança o dado. Se não conhecer a música, pode trocá-la até 3 vezes. Têm 45 segundos.
+- Se quem ia jogar se desligar, o jogo segue sozinho ao fim de 15 segundos; o anfitrião também pode seguir sem esperar.
 
 As regras estão em `src/multiplayer/party.ts` e os dados das perguntas em `src/services/PartyService.ts`.
 
@@ -159,7 +166,7 @@ A Deezer dá muitas vezes o ano de uma compilação ou reedição. Por isso, o s
 - `src/hooks/useSettings.ts`: definições guardadas e a sua migração
 - `src/categories/`: categorias como classes (`Category.ts`) e os lados A/B (`sides.ts`), normais e do modo por artista
 - `src/languages/`: classe `Language`, as línguas (`definitions.ts`) e o `LanguageService` (detetor de língua, país do artista, sorteio)
-- `api/hear.ts`: Whisper numa Vercel Function, só para iPhone e iPad. No browser deles o modelo gasta memória a mais e o iOS fecha a página; nos outros aparelhos corre no browser. Com a variável `GROQ_API_KEY` no Vercel usa o Whisper da Groq; sem ela, ou se falhar, usa o processador da função (11 a 50 s). Em desenvolvimento (`npm run dev`) não existe.
+- `api/hear.ts`: ouve o excerto para a letra. Com a variável `GROQ_API_KEY` no Vercel usa o Whisper da Groq, para todos os aparelhos. Sem ela, ou se falhar, cada aparelho corre o Whisper no browser, menos o iPhone e o iPad (o iOS fecha a página por memória), que usam o processador da função (11 a 50 s). Em desenvolvimento (`npm run dev`) não existe.
 - `src/services/`: Deezer (JSONP), iTunes (ano original), MusicBrainz, Wikidata, LRCLIB (refrão), modo por artista, artistas bloqueados, leitor de áudio e `TrackPicker` (escolha da próxima música) e `TrackPool` (reserva de 3 músicas já escolhidas, guardada no browser)
 - `src/lib/`: funções auxiliares, percentagens das línguas e fila de pedidos com pausa
 
