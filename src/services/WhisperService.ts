@@ -7,6 +7,7 @@ import { normalize } from '../lib/util';
 const RATE = 16000; // o Whisper quer mono a 16 kHz
 const MIN_WORDS = 6;
 const SERVER_WAIT_MS = 60_000;
+const FAST_WAIT_MS = 10_000;
 const LANGUAGE: Record<LangKey, string> = {
   en: 'english', pt: 'portuguese', br: 'portuguese', es: 'spanish', fr: 'french', it: 'italian', de: 'german',
 };
@@ -46,7 +47,7 @@ class WhisperService {
   }
 
   private async listen(url: string, language?: string) {
-    const text = await (this.onServer ? askServer : this.transcribe.bind(this))(await decode(url), language);
+    const text = this.onServer ? await askServer(url, language) : await this.transcribe(await decode(url), language);
     const words = new Set(normalize(text).split(' ').filter(Boolean));
     return words.size >= MIN_WORDS ? words : null;
   }
@@ -75,11 +76,16 @@ class WhisperService {
   }
 }
 
-/** Transcrição no servidor: envia o som em inteiros de 16 bits (menos de 1 MB). */
-async function askServer(audio: Float32Array, language?: string) {
-  const res = await fetch(`/api/hear${language ? `?language=${language}` : ''}`, {
+/** Transcrição no servidor (api/hear.ts). A reserva envia o som em inteiros de 16 bits (menos de 1 MB). Há excertos com mais de 30 s, mas o jogo só toca os primeiros 30. */
+async function askServer(url: string, language?: string) {
+  const params = new URLSearchParams(language ? { language } : {});
+  // Primeiro o caminho rápido, só com o link; se não der (sem créditos ou falha), envia-se o som.
+  const fast = await fetch(`/api/hear?${new URLSearchParams([...params, ['url', url]])}`, { method: 'POST', signal: AbortSignal.timeout(FAST_WAIT_MS) }).catch(() => null);
+  if (fast?.ok) return ((await fast.json()) as { text: string }).text;
+  const audio = await decode(url);
+  const res = await fetch(`/api/hear?${params}`, {
     method: 'POST',
-    body: Int16Array.from(audio, (v) => Math.max(-1, Math.min(1, v)) * 32767),
+    body: Int16Array.from(audio.subarray(0, RATE * 30), (v) => Math.max(-1, Math.min(1, v)) * 32767),
     headers: { 'Content-Type': 'application/octet-stream' },
     signal: AbortSignal.timeout(SERVER_WAIT_MS),
   });

@@ -159,7 +159,7 @@ A Deezer dá muitas vezes o ano de uma compilação ou reedição. Por isso, o s
 - `src/hooks/useSettings.ts`: definições guardadas e a sua migração
 - `src/categories/`: categorias como classes (`Category.ts`) e os lados A/B (`sides.ts`), normais e do modo por artista
 - `src/languages/`: classe `Language`, as línguas (`definitions.ts`) e o `LanguageService` (detetor de língua, país do artista, sorteio)
-- `api/hear.ts`: Whisper numa Vercel Function, só para iPhone e iPad. No browser deles o modelo gasta memória a mais e o iOS fecha a página; nos outros aparelhos corre no browser. Em desenvolvimento (`npm run dev`) não existe.
+- `api/hear.ts`: Whisper numa Vercel Function, só para iPhone e iPad. No browser deles o modelo gasta memória a mais e o iOS fecha a página; nos outros aparelhos corre no browser. Primeiro tenta um modelo alojado, pelo AI Gateway do Vercel (gasta os créditos da conta, sem chave); se falhar, usa o Whisper no processador da função (11 a 50 s). Em desenvolvimento (`npm run dev`) não existe.
 - `src/services/`: Deezer (JSONP), iTunes (ano original), MusicBrainz, Wikidata, LRCLIB (refrão), modo por artista, artistas bloqueados, leitor de áudio e `TrackPicker` (escolha da próxima música) e `TrackPool` (reserva de 3 músicas já escolhidas, guardada no browser)
 - `src/lib/`: funções auxiliares, percentagens das línguas e fila de pedidos com pausa
 
