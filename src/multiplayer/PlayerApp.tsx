@@ -16,6 +16,7 @@ import { VotePanel } from './VotePanel';
 import { PlayersPanel } from './PlayersPanel';
 import { Countdown, TeamList, TimeBar, WedgePie } from './PartyBits';
 import { WedgeAward } from './WedgeAward';
+import { CategoryDraw } from './CategoryDraw';
 import { DIE_MS, TEAM_NAMES, WALK_MS, canAnswer, standing } from './party';
 import { BONUS_TEXT, PartyBoard, squareName, turnText } from './PartyBoard';
 import { FlickDie, FlyingDie } from './Die';
@@ -303,6 +304,8 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
           <button type="button" className="btn-link" onClick={leave}>Sair do jogo</button>
         </div>
       );
+    } else if (view.draw) {
+      body = <CategoryDraw draw={view.draw} />;
     } else if (view.turn) {
       const { player, artist, failed, teams, tone, rolls, queue } = view.turn;
       const myRoll = rolls?.[me];
@@ -457,8 +460,8 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
     }
 
     if (view.state === 'playing') {
-      const closed = !!round && (round.revealed || !!round.locked);
-      const loading = !round || !!round.countdown || nextFrom === round.n;
+      const closed = !!round && !view.draw && (round.revealed || !!round.locked);
+      const loading = !round || !!view.draw || !!round.countdown || nextFrom === round.n;
       const endButton = (
         <button type="button" className="btn btn-outline"
           onClick={() => { if (confirm('Terminar o jogo e mostrar a classificação final?')) command('end'); }}>Terminar</button>
@@ -500,7 +503,7 @@ export default function PlayerApp({ initialCode, tv }: { initialCode: string; tv
   }
 
   return (
-    <div className={`player-app${tv || noTv ? ' phone-tv' : ''}`} style={me && view?.state === 'playing' && view.round?.cat ? { '--tint': view.round.cat.color } as React.CSSProperties : undefined}>
+    <div className={`player-app${tv || noTv ? ' phone-tv' : ''}`} style={me && view?.state === 'playing' && !view.draw && view.round?.cat ? { '--tint': view.round.cat.color } as React.CSSProperties : undefined}>
       <header className="player-top">
         <span className="brand-name">B-<b>Side</b></span>
         {me && <span className="pill">{code}</span>}

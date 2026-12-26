@@ -1,3 +1,5 @@
+import { wheelStop } from './multiplayer/CategoryDraw';
+import { categoryIcon } from './categories/categoryIcons';
 import { describe, expect, it, vi } from 'vitest';
 import type { Track } from './types';
 import { languages } from './languages/LanguageService';
@@ -606,5 +608,15 @@ describe('services down', () => {
     await pickOne();
     expect(mb).toHaveBeenCalledTimes(2);
     vi.restoreAllMocks();
+  });
+});
+
+describe('category wheel', () => {
+  it('stops every slice at the pointer, on the right', () => {
+    for (const n of [1, 6, 7, 8]) for (let i = 0; i < n; i++) expect((wheelStop(i, n) + (i * 360) / n) % 360).toBeCloseTo(90);
+  });
+  it('has an icon for every category', () => {
+    const all = [...Object.values(SIDES), ...Object.values(ARTIST_SIDES), PARTY_SIDE].flatMap((s) => s.categories({ artistNames: [], decades: [] }));
+    expect(all.filter((c) => !categoryIcon(c.key)).map((c) => c.key)).toEqual([]);
   });
 });

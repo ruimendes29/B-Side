@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { reducedMotion, sleep } from '../lib/util';
 import { type CategoryTone, toneVar } from '../theme/colors';
+import { PARTY_TONES } from '../categories/sides';
+import { NOTE, TONE_ICONS } from '../categories/categoryIcons';
 import type { Player } from './players';
 import { BOARD, BONUS_POINTS, type Bonus, CELLS, CENTER, RING, branches, type Positions, STEP_MS, type Turn, type Wedges, routeTo } from './party';
 import { avatarColor } from './PlayerName';
@@ -23,15 +25,6 @@ export function turnText({ player, rolls, tone, artist, failed }: Turn, players:
   return 'A preparar a próxima pergunta…';
 }
 
-// Ícones (24 × 24): álbum, ano, ao contrário, dois segundos, verso e êxito; nas casas normais, uma nota.
-const TONE_ICONS: Partial<Record<CategoryTone, string>> = {
-  pink: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 14.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-5.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
-  yellow: 'M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14z',
-  blue: 'M11 18V6l-8.5 6zm.5-6 8.5 6V6z',
-  orange: 'M15 1H9v2h6zm-4 13h2V8h-2zm8-6.6 1.4-1.4L19 4.6 17.6 6A9 9 0 1 0 19 7.4zM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14z',
-  purple: 'M6 17h3l2-4V7H5v6h3zm8 0h3l2-4V7h-6v6h3z',
-  red: 'M19 5h-2V3H7v2H5a2 2 0 0 0-2 2v1a5 5 0 0 0 4.4 5 5 5 0 0 0 3.6 3v3H7v2h10v-2h-4v-3a5 5 0 0 0 3.6-3A5 5 0 0 0 21 8V7a2 2 0 0 0-2-2zM5 8V7h2v3.8A3 3 0 0 1 5 8zm14 0a3 3 0 0 1-2 2.8V7h2z',
-};
 const HELP = 'M9 21h6v-1H9zm3-19a7 7 0 0 0-4 12.7V18h8v-3.3A7 7 0 0 0 12 2z';
 export const BONUS_TEXT: Record<Bonus, string> = { help: 'Ajuda!', points: `+${BONUS_POINTS} pontos` };
 const TONE_NAMES: Partial<Record<CategoryTone, string>> = { pink: 'rosa', yellow: 'amarelo', blue: 'azul', orange: 'laranja', purple: 'roxo', red: 'vermelho' };

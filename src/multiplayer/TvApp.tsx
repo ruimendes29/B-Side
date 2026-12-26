@@ -5,7 +5,7 @@
 // Ao revelar mostra "Results are in!" com o quadro de cada jogador e, logo a seguir, a resposta certa por baixo.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { useGame } from '../hooks/useGame';
+import { type Announce, useGame } from '../hooks/useGame';
 import { useStatus } from '../hooks/useStatus';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { loadSettings } from '../hooks/useSettings';
@@ -25,14 +25,15 @@ import { GameOver, Leaderboard } from './Leaderboard';
 import PlayerApp from './PlayerApp';
 import { Countdown, TeamList, TimeBar, WedgePie } from './PartyBits';
 import { WedgeAward } from './WedgeAward';
+import { CategoryDraw, drawMs } from './CategoryDraw';
 import { BOARD, type Challenge, type Help, RANDOM_ARTIST, type Positions, type Turn, WALK_MS, afterRolls, canAnswer, hasWon, helpFor, limitOf, movesFor, partyResult, teamsFor } from './party';
 import { BONUS_TEXT, PartyBoard, turnText } from './PartyBoard';
 import { Die, FlyingDie } from './Die';
-import { pick, randInt } from '../lib/util';
+import { pick, randInt, sleep } from '../lib/util';
 import { PARTY_TONES } from '../categories/sides';
 import { toneVar } from '../theme/colors';
 import {
-  DIE, type RoundInfo, type Session, awardPoints, awardWedge, createSession, endSession, joinUrl, lockRound, offerHum, onCommand, remoteHeard, removePlayer, resetGame, openQuestion, openRolls, setRoll, squareKey,
+  DIE, type RoundInfo, type Session, awardPoints, awardWedge, createSession, endSession, joinUrl, lockRound, offerHum, onCommand, remoteHeard, removePlayer, resetGame, openQuestion, openRolls, setDraw, setRoll, squareKey,
   revealRound, setHost, setState, setTurn, startRound, watchSession,
 } from './session';
 
@@ -168,7 +169,12 @@ export default function TvApp({ phoneName }: { phoneName?: string }) {
 
   const saved = JSON.stringify(session?.settings ?? null);
   const settings = useMemo(() => (session?.settings ? loadSettings(session.settings) : loadSettings()), [saved]); // eslint-disable-line react-hooks/exhaustive-deps
-  const game = useGame(settings, setStatus);
+  const announce: Announce = async (cats, cat, spin) => {
+    if (!code) return;
+    void setDraw(code, { cats: cats.map((c) => ({ key: c.key, name: c.name, color: c.color })), i: cats.indexOf(cat), spin });
+    await sleep(drawMs(spin));
+  };
+  const game = useGame(settings, setStatus, announce);
   const gameRef = useRef(game);
   gameRef.current = game;
 
@@ -358,9 +364,11 @@ export default function TvApp({ phoneName }: { phoneName?: string }) {
   const turn = session?.state === 'playing' ? session.turn : null;
   const pickId = session?.pick?.id;
   const picking = useRef(false);
+  const prepareId = useRef(0); // só a última conta: o jogo pode acabar e recomeçar durante o sorteio
   /** Procura a música e começa a ronda. Sem `choice`, o artista é ao acaso. */
   async function prepare(t: Turn, choice: ArtistRef | null) {
     if (!code) return;
+    const id = ++prepareId.current;
     picking.current = true;
     void setTurn(code, { ...t, artist: choice?.name ?? RANDOM_ARTIST, artistId: choice?.id, failed: undefined });
     // Cantarolar só em equipa: quem cantarola fá-lo para a sua.
@@ -369,6 +377,7 @@ export default function TvApp({ phoneName }: { phoneName?: string }) {
       return offerHum(code, { title: song.title, left }).finally(() => setStatus(''));
     };
     const ok = await game.actions.next({ artist: choice ?? undefined, tone: t.tone, hum });
+    if (id !== prepareId.current) return;
     picking.current = false;
     const now = sessionRef.current;
     if (!ok && now?.state === 'playing' && now.turn?.artist) void setTurn(code, { ...t, player: choice ? t.player : undefined, failed: choice?.name ?? RANDOM_ARTIST });
@@ -482,6 +491,7 @@ export default function TvApp({ phoneName }: { phoneName?: string }) {
     return () => clearTimeout(timer);
   }, [open, round?.n, everyone]); // eslint-disable-line react-hooks/exhaustive-deps
   const ended = session?.state === 'ended';
+  const draw = session?.state === 'playing' ? session.draw : null;
   const lobby = !ended && session?.state !== 'playing';
   const solution: Solution | undefined = game.revealed && game.year !== undefined && game.track && answerText !== '…'
     ? {
@@ -501,8 +511,8 @@ export default function TvApp({ phoneName }: { phoneName?: string }) {
         join: <JoinInfo code={code} />,
         now: (
           <div className={`phone-now${game.phase === 'playing' ? ' is-playing' : ''}`}>
-            {!!game.round && !turn && <Progress clip={game.clip} playing={game.phase === 'playing'} defaultMs={settings.duration * 1000} />}
-            {round && !turn && !round.revealed && !round.countdown && (
+            {!!game.round && !turn && !draw && <Progress clip={game.clip} playing={game.phase === 'playing'} defaultMs={settings.duration * 1000} />}
+            {round && !turn && !draw && !round.revealed && !round.countdown && (
               <p className="phone-answers"><b>{missing.length ? `Respostas: ${answered}/${playing.length}` : 'Já responderam todos!'}</b>{missing.length > 0 && missing.length <= 3 && ` · falta ${missing.join(', ')}`}</p>
             )}
             {status.text && <p className={`status${status.kind === 'error' ? ' error' : ''}`} role="status">{status.text}</p>}
@@ -553,9 +563,10 @@ export default function TvApp({ phoneName }: { phoneName?: string }) {
         </div>
       )}
       {turn && <div className="tv-overlay"><TurnScreen turn={turn} players={players} wedges={session?.wedges} pos={session?.pos} status={status.text} /></div>}
+      {draw && <div className="tv-overlay"><CategoryDraw draw={draw} /></div>}
       {game.countdown && <div className="tv-overlay tv-countdown"><p>{game.front?.cat.name}{game.front?.cat.speed && ' · conta a rapidez'}</p><Countdown /></div>}
       {ended && <div className="tv-overlay"><GameOver rows={board} /></div>}
-      {!lobby && !ended && results && round && !turn && (
+      {!lobby && !ended && results && round && !turn && !draw && (
         <div className="tv-overlay"><Results players={playing} answers={answers} round={round.n} cat={round.cat} solution={solution} votes={session?.votes} won={round.won}
           outcome={round.limit && round.revealed ? partyOutcome(round, players) : undefined} />
           <WedgeAward key={round.n} round={round} players={players} />

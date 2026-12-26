@@ -966,6 +966,29 @@ html:has(.phone-tv) { overscroll-behavior-y: none; } /* puxar para recarregar ac
 .turn-info .roll-list .die { width: 11vh; height: 11vh; }
 .roll-list .die.idle { opacity: .3; }
 .roll-list small { color: var(--cat-yellow); font-weight: 700; }
+/* Sorteio da categoria (CategoryDraw), na TV e nos telemóveis. */
+.cat-draw { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; text-align: center; }
+.tv-overlay .cat-draw { height: 100%; gap: 4vh; }
+.wheel { position: relative; width: min(100%, 340px); aspect-ratio: 1; container-type: inline-size; }
+.tv-overlay .wheel { width: min(64vh, 60vw); }
+.wheel::after { /* ponteiro */
+  content: ''; position: absolute; right: -3cqw; top: 50%; width: 9cqw; height: 8cqw; translate: 0 -50%;
+  background: #fff; clip-path: polygon(0 50%, 100% 0, 100% 100%); filter: drop-shadow(0 0 2px #000);
+}
+.wheel-disc { position: relative; width: 100%; height: 100%; border-radius: 50%; box-shadow: 0 0 0 4px rgba(255, 255, 255, .2); transform: rotate(var(--stop)); will-change: transform; }
+.wheel-disc::after { content: ''; position: absolute; inset: 41%; border-radius: 50%; background: #000; box-shadow: 0 0 0 1cqw rgba(255, 255, 255, .25); }
+.wheel-disc span { position: absolute; left: 50%; top: calc(50% - 9cqw); width: 50%; height: 18cqw; padding-left: 21cqw; display: flex; transform-origin: 0 50%; }
+.wheel-disc svg { width: 18cqw; height: 18cqw; fill: #000; }
+.cat-draw-result p { margin: 0 0 4px; color: var(--sub); font-weight: 600; }
+.cat-draw-result h1 { padding: 10px 20px; border-radius: var(--radius); background: var(--cat); color: #000; font-weight: 900; line-height: 1.15; }
+.tv-overlay .cat-draw-result p { font-size: min(3.4vh, 30px); }
+.tv-overlay .cat-draw-result h1 { margin: 0; font-size: min(7vh, 60px); }
+@media (prefers-reduced-motion: no-preference) {
+  .wheel-disc { animation: wheel-spin var(--spin) cubic-bezier(.25, .4, .35, 1) both; }
+  .cat-draw-result { animation: cat-announce .5s cubic-bezier(.3, 1.6, .5, 1) var(--spin) both; }
+}
+@keyframes wheel-spin { from { transform: rotate(0); } }
+@keyframes cat-announce { from { opacity: 0; transform: scale(.6); } }
 /* Tabuleiro (PartyBoard): anel com seis alcovas. */
 .party-board { display: block; width: 100%; aspect-ratio: 1; border-radius: var(--radius); background: radial-gradient(circle, #2f3a33 0, var(--elev) 45%, #0c0c0c 100%); }
 .square polygon { fill: #303334; stroke: #848889; stroke-width: .5; stroke-linejoin: round; }

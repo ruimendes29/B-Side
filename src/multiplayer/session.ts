@@ -67,6 +67,9 @@ export interface RoundInfo {
 /** `at`: hora do servidor, para o modo Party saber quem foi mais rápido. */
 export interface Answer { round: number; text?: string; drawing?: string; choice?: number; at?: number }
 
+/** O sorteio da categoria a passar em todos os ecrãs: as fatias da roleta e a que saiu. `spin`: false se foi o anfitrião a escolhê-la. */
+export interface Draw { cats: { key: string; name: string; color: string }[]; i: number; spin: boolean }
+
 export interface Session {
   tv: string;
   /** 'ended': o anfitrião terminou o jogo; a TV mostra a classificação final até carregarem OK. */
@@ -76,6 +79,8 @@ export interface Session {
   settings?: Partial<Settings>;
   players?: Record<string, Player>;
   round?: RoundInfo;
+  /** Só enquanto dura o sorteio, antes de a ronda começar. */
+  draw?: Draw | null;
   answers?: Record<string, Answer>;
   /** Pontos de cada jogador (só a TV escreve). Sem entrada = 0. */
   scores?: Record<string, number>;
@@ -179,9 +184,11 @@ export const setHost = (code: string, host: string | null) => set(at(code, 'host
 export const removePlayer = (code: string, id: string) => remove(at(code, `players/${id}`));
 export const setState = (code: string, state: Session['state']) => set(at(code, 'state'), state);
 /** Nova ronda: apaga as respostas e os votos da anterior, e a categoria escolhida, que só vale uma vez. */
-export const startRound = (code: string, round: RoundInfo, used?: { id: number; name: string }) => update(at(code), { ...(used ? { [`used/${used.id}`]: used.name } : {}), round: plain(round), answers: null, votes: null, turn: null, pick: null, 'settings/nextCategory': null });
+export const startRound = (code: string, round: RoundInfo, used?: { id: number; name: string }) => update(at(code), { ...(used ? { [`used/${used.id}`]: used.name } : {}), round: plain(round), answers: null, votes: null, turn: null, pick: null, draw: null, 'settings/nextCategory': null });
+/** Mostra o sorteio da categoria; acaba quando a ronda começa (ou antes, se for preciso mostrar outra coisa). */
+export const setDraw = (code: string, draw: Draw) => set(at(code, 'draw'), draw);
 /** Modo Party: passo entre perguntas. */
-export const setTurn = (code: string, turn: Turn) => update(at(code), { turn: plain(turn), pick: null, hum: null });
+export const setTurn = (code: string, turn: Turn) => update(at(code), { turn: plain(turn), pick: null, hum: null, draw: null });
 /** O dado e as casas passam a poder receber votos: é por aí que cada telemóvel lança e escolhe (ver rollDie). */
 export const openRolls = (code: string, turn: Turn) => update(at(code), {
   turn: plain(turn), pick: null, hum: null, [`round/answered/${DIE}`]: true,
@@ -200,7 +207,7 @@ export const openQuestion = (code: string, cat: RoundCategory | null, help: Reco
   ...Object.fromEntries(Object.keys(help).map((id) => [`helps/${id}`, null])),
 });
 /** Jogo novo: todos com 0 pontos e sem a ronda do jogo anterior. */
-export const resetGame = (code: string) => update(at(code), { scores: null, round: null, answers: null, votes: null, turn: null, pick: null, wedges: null, pos: null, used: null, helps: null, hum: null });
+export const resetGame = (code: string) => update(at(code), { scores: null, round: null, answers: null, votes: null, turn: null, pick: null, wedges: null, pos: null, used: null, helps: null, hum: null, draw: null });
 export const awardPoints = (code: string, points: Record<string, number>) =>
   update(at(code, 'scores'), Object.fromEntries(Object.entries(points).map(([u, n]) => [u, increment(n)])));
 export const awardWedge = (code: string, uids: string[], tone: string) =>
@@ -237,7 +244,7 @@ export async function remoteHeard(code: string, preview: string, lang?: LangKey,
  * Sem resposta a tempo fica esta, para o jogo não parar; também acaba se o jogo recomeçar entretanto (apaga `hum`).
  */
 export async function offerHum(code: string, hum: Hum, timeoutMs = 45_000): Promise<boolean> {
-  await set(at(code, 'hum'), hum);
+  await update(at(code), { hum, draw: null });
   return new Promise((resolve) => {
     let off = () => {};
     const done = (ok: boolean) => { clearTimeout(timer); off(); resolve(ok); };
@@ -304,7 +311,7 @@ export function watchPlayerView(code: string, cb: (s: Omit<Session, 'answers'> |
   const emit = () => cb(exists ? { ...(view as Session) } : null);
   const subs = [
     onValue(at(code, 'tv'), (s) => { exists = s.exists(); view.tv = s.val() ?? undefined; emit(); }),
-    ...(['state', 'host', 'settings', 'players', 'round', 'scores', 'lyricJobs', 'turn', 'wedges', 'pos', 'used', 'helps'] as const).map((key) =>
+    ...(['state', 'host', 'settings', 'players', 'round', 'scores', 'lyricJobs', 'turn', 'wedges', 'pos', 'used', 'helps', 'draw'] as const).map((key) =>
       onValue(at(code, key), (s) => { (view as Record<string, unknown>)[key] = s.val() ?? undefined; emit(); })),
   ];
   return () => subs.forEach((off) => off());

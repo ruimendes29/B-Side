@@ -60,7 +60,10 @@ interface Draw { track: Track; cat: Category | null; question: Question | Promis
 interface Next { gen: number; promise: Promise<Track>; prepared: Promise<Prepared> }
 const sideKeyOf = (s: Settings) => `${s.mode}:${s.side}:${s.nextCategory ?? ''}`;
 
-export function useGame(settings: Settings, setStatus: SetStatus) {
+/** Mostra o sorteio nos ecrãs todos (com TV ou telemóveis) e acaba quando já se viu. `spin`: false se o anfitrião escolheu a categoria. */
+export type Announce = (cats: Category[], cat: Category, spin: boolean) => Promise<void>;
+
+export function useGame(settings: Settings, setStatus: SetStatus, announce?: Announce) {
   const [phase, setPhaseState] = useState<Phase>('idle');
   const [track, setTrack] = useState<Track | null>(null);
   const [revealed, setRevealed] = useState(false);
@@ -76,6 +79,8 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const announceRef = useRef(announce);
+  announceRef.current = announce;
   const [r] = useState(() => ({ // com função: useRef lia as listas do localStorage em cada render
     phase: 'idle' as Phase,
     track: null as Track | null,
@@ -276,9 +281,9 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
 
   /**
    * Animação do sorteio: começa logo no clique e roda enquanto se escolhe a música; quando se sabe a categoria,
-   * trava e para nela. Devolve false se entretanto começou outra ronda.
+   * trava e para nela. Com `show`, é a roleta de todos os ecrãs que o faz. Devolve false se entretanto começou outra ronda.
    */
-  async function spinCategory(keys: Category[], target: Promise<Draw | null>) {
+  async function spinCategory(keys: Category[], target: Promise<Draw | null>, show?: Announce) {
     const id = ++r.spinId;
     const still = reducedMotion();
     const n = keys.length;
@@ -299,7 +304,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     }
     const { cat, question, chosen } = drawn;
     r.category = cat;
-    if (!still && !chosen) { // escolhida pelo anfitrião: não se finge um sorteio
+    if (!still && !chosen && !show) { // escolhida pelo anfitrião: não se finge um sorteio
       // Uma volta + o que falta para parar logo antes da sorteada, cada vez mais devagar.
       const steps = n + (((keys.indexOf(cat) - i) % n) + n) % n;
       const total = (steps * (steps + 1) * (2 * steps + 1)) / 6; // 1² + 2² + … + steps²
@@ -311,6 +316,10 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     }
     const q = await question; // as opções da IA podem chegar depois da roleta
     if (id !== r.spinId) return false;
+    if (show) {
+      await show(keys, cat, !chosen);
+      if (id !== r.spinId) return false;
+    }
     r.question = q;
     setFront({ cat: view(cat, q), rolling: false });
     setSpinning(false);
@@ -366,7 +375,7 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
         r.recentCats = [cat.key, ...r.recentCats].slice(0, 20);
         // A cantarolar, as opções só se sabem depois de o jogador aceitar a música.
         const question = cat.hum ? { ask: cat.ask } : cat.question(t, { ...ctx(), hurry: true });
-        return id === r.loadId ? { track: t, cat, question, chosen: true } : null;
+        return id === r.loadId ? { track: t, cat, question, chosen: !!at.tone } : null;
       }
       throw new Error(at.tone ? 'Não encontrei uma pergunta desta cor.' : 'Não consegui preparar uma pergunta.');
     };
@@ -395,7 +404,8 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
     };
     try {
       const drawing = turn ? drawTone(turn) : draw();
-      const spin = spinCategory(side.categories(ctx()).filter((c) => !turn?.tone || c.tone === turn.tone), drawing);
+      // Num queijinho já se sabe a cor: não há sorteio para mostrar. Cantarolar só entra na roleta se puder sair.
+      const spin = spinCategory(side.categories(ctx()).filter((c) => (!turn?.tone || c.tone === turn.tone) && (!c.hum || !!turn?.hum)), drawing, turn?.tone ? undefined : announceRef.current);
       spin.catch(() => {}); // se `drawing` falhar primeiro, o erro que conta é o dele
       const drawn = await drawing;
       if (!drawn || !(await spin)) return false; // outra ronda começou entretanto
@@ -492,13 +502,14 @@ export function useGame(settings: Settings, setStatus: SetStatus) {
   const [actions] = useState(() => ({
     play() {
       player.unlock();
+      if (r.phase === 'loading') return; // o sorteio ainda está a passar
       if (!r.track) return void nextTrack();
       if (r.phase === 'playing' || r.phase === 'buffering') return stopClip();
       void playClip();
     },
     replay() {
       player.unlock();
-      if (r.track) void playClip();
+      if (r.track && r.phase !== 'loading') void playClip();
     },
     next(turn?: Turn) {
       player.unlock();
